@@ -1,0 +1,65 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install build & lint tools
+        run: python -m pip install --retries 5 build ruff
+      - name: Lint & test gate
+        run: |
+          ruff check src tests
+          PYTHONPATH=src python -W error -m unittest discover -s tests -v
+      - name: Build sdist, wheel, and single-file .pyz
+        run: |
+          python -m build
+          mkdir -p build/pyz
+          cp -r src/dualbootdoc build/pyz/
+          python -m zipapp build/pyz -m "dualbootdoc.cli:main" -p "/usr/bin/env python3" -o dist/dualbootdoc.pyz
+          chmod +x dist/dualbootdoc.pyz
+          ./dist/dualbootdoc.pyz --version
+          (cd dist && sha256sum *.whl *.tar.gz dualbootdoc.pyz > SHA256SUMS.txt)
+      - name: Upload dist artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/*.whl
+            dist/*.tar.gz
+            dist/dualbootdoc.pyz
+            dist/SHA256SUMS.txt
+
+  pypi:
+    needs: release
+    if: vars.PYPI_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - name: Publish to PyPI (OIDC Trusted Publishing)
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/
+          skip-existing: true

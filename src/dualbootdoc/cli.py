@@ -1,0 +1,104 @@
+"""Command-line interface for dualbootdoc."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+from dualbootdoc import __version__
+from dualbootdoc.doctor import render_doctor_markdown, render_doctor_report, run_diagnostics
+from dualbootdoc.i18n import detect_default_lang, pick
+from dualbootdoc.probe import SystemProbe
+from dualbootdoc.winreg import render_winreg, write_winreg_file
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="dualbootdoc",
+        description="Zero-dependency Windows + Linux dual-boot & laptop sleep/wake doctor + safe Windows .reg generator.",
+    )
+    p.add_argument("--version", action="version", version=f"dualbootdoc {__version__}")
+    p.add_argument("--lang", choices=("en", "zh"), default=None, help="Output language (en|zh)")
+
+    sub = p.add_subparsers(dest="cmd")
+
+    p_doc = sub.add_parser("doctor", help="Read-only 12-rule dual-boot & laptop sleep health check.")
+    p_doc.add_argument("--lang", choices=("en", "zh"), default=None, help="Output language (en|zh)")
+    p_doc.add_argument("--json", action="store_true", help="Output structured JSON")
+    p_doc.add_argument("--markdown", "--md", action="store_true", help="Output GitHub-Flavored Markdown table")
+
+    p_reg = sub.add_parser("winreg", help="Generate a safe Windows .reg file fixing 8h RTC drift & Fast Startup NTFS locks.")
+    p_reg.add_argument("--lang", choices=("en", "zh"), default=None, help="Output language (en|zh)")
+    p_reg.add_argument("-o", "--out", default="", help="Write .reg file to path (default: print to stdout)")
+    p_reg.add_argument("--rtc-only", action="store_true", help="Only include RealTimeIsUniversal=1 (8h clock fix)")
+    p_reg.add_argument("--fast-startup-only", action="store_true", help="Only include HiberbootEnabled=0 (NTFS fix)")
+    p_reg.add_argument("--undo", action="store_true", help="Generate undo .reg file restoring Windows defaults")
+
+    p_bun = sub.add_parser("bundle", help="Write apply + undo Windows .reg files and Markdown report to a folder.")
+    p_bun.add_argument("--lang", choices=("en", "zh"), default=None, help="Output language (en|zh)")
+    p_bun.add_argument("--out-dir", default="dualbootdoc-bundle", help="Destination directory (default: ./dualbootdoc-bundle)")
+
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = _build_parser()
+    args = parser.parse_args(argv)
+    if not args.cmd:
+        parser.print_help()
+        return 0
+
+    lang = detect_default_lang(args.lang)
+
+    if args.cmd == "doctor":
+        snap = SystemProbe().collect()
+        findings = run_diagnostics(snap)
+        if args.json:
+            payload = {
+                "version": __version__,
+                "system": snap.to_dict(),
+                "findings": [f.to_dict(lang=lang) for f in findings],
+            }
+            print(json.dumps(payload, indent=2, ensure_ascii=False))
+        elif args.markdown:
+            print(render_doctor_markdown(snap, findings, lang=lang))
+        else:
+            print(render_doctor_report(snap, findings, lang=lang))
+        return 0
+
+    if args.cmd == "winreg":
+        fix_rtc = not args.fast_startup_only
+        disable_fs = not args.rtc_only
+        content = render_winreg(fix_rtc=fix_rtc, disable_fast_startup=disable_fs, undo=args.undo)
+        if args.out:
+            out_p = write_winreg_file(Path(args.out), content)
+            print(
+                pick(
+                    lang,
+                    f"Wrote safe Windows registry script: {out_p}\nDouble-click it on Windows (or run `reg import {out_p.name}` as Administrator) and reboot.",
+                    f"已生成 Windows 注册表文件：{out_p}\n切回 Windows 后双击导入（或管理员 PowerShell 执行 `reg import {out_p.name}`）并重启即可生效。",
+                )
+            )
+        else:
+            print(content, end="")
+        return 0
+
+    if args.cmd == "bundle":
+        out_dir = Path(args.out_dir)
+        snap = SystemProbe().collect()
+        findings = run_diagnostics(snap)
+        fix_p = write_winreg_file(out_dir / "fix-windows-dualboot.reg", render_winreg(undo=False))
+        undo_p = write_winreg_file(out_dir / "undo-windows-dualboot.reg", render_winreg(undo=True))
+        rep_p = out_dir / "dualboot-report.md"
+        rep_p.write_text(render_doctor_markdown(snap, findings, lang=lang) + "\n", encoding="utf-8")
+        print(
+            pick(
+                lang,
+                f"Generated dual-boot rescue bundle in {out_dir}:\n  - {fix_p.name}\n  - {undo_p.name}\n  - {rep_p.name}",
+                f"已生成双系统排障包至 {out_dir}：\n  - {fix_p.name}（Windows 双击导入：修 8 小时时间差 + 关快速启动）\n  - {undo_p.name}（一键还原 Windows 默认值）\n  - {rep_p.name}（Markdown 体检报告）",
+            )
+        )
+        return 0
+
+    return 0

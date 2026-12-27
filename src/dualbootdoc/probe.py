@@ -1,0 +1,312 @@
+"""Read-only, dependency-injectable prober for Windows + Linux dual-boot and laptop sleep diagnostics."""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+from collections.abc import Callable
+from pathlib import Path
+
+from dualbootdoc.models import DualBootSnapshot, GrubConfig, MountInfo, WakeupEntry
+
+CmdRunner = Callable[[list[str]], tuple[int, str]]
+
+
+def default_run_cmd(cmd: list[str]) -> tuple[int, str]:
+    try:
+        proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=2, check=False)
+        return proc.returncode, proc.stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return 127, ""
+
+
+def parse_proc_mounts(text: str) -> list[MountInfo]:
+    """Parse `/proc/mounts` into MountInfo records."""
+    mounts: list[MountInfo] = []
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) < 4:
+            continue
+        dev, mnt, fstype, opts_raw = parts[0], parts[1], parts[2], parts[3]
+        mnt_decoded = mnt.replace("\\040", " ")
+        opts = tuple(o.strip() for o in opts_raw.split(",") if o.strip())
+        mounts.append(MountInfo(device=dev, mountpoint=mnt_decoded, fstype=fstype, options=opts))
+    return mounts
+
+
+def parse_grub_defaults(text: str, path: str = "/etc/default/grub") -> GrubConfig:
+    """Parse `/etc/default/grub` key=value lines cleanly without executing shell code."""
+    vals: dict[str, str] = {}
+    for line in text.splitlines():
+        s = line.strip()
+        if not s or s.startswith("#") or "=" not in s:
+            continue
+        k, v = s.split("=", 1)
+        k = k.strip()
+        v = v.strip()
+        if len(v) >= 2 and v[0] == v[-1] and v[0] in {'"', "'"}:
+            v = v[1:-1]
+        elif " #" in v:
+            v = v.split(" #", 1)[0].strip()
+        vals[k] = v
+    return GrubConfig(
+        exists=True,
+        path=path,
+        disable_os_prober=vals.get("GRUB_DISABLE_OS_PROBER", ""),
+        default_entry=vals.get("GRUB_DEFAULT", ""),
+        save_default=vals.get("GRUB_SAVEDEFAULT", ""),
+        timeout=vals.get("GRUB_TIMEOUT", ""),
+        timeout_style=vals.get("GRUB_TIMEOUT_STYLE", ""),
+    )
+
+
+def parse_mem_sleep(text: str) -> tuple[tuple[str, ...], str]:
+    """Parse `/sys/power/mem_sleep` (e.g. `[s2idle] deep` -> (('s2idle', 'deep'), 's2idle'))."""
+    modes: list[str] = []
+    active = ""
+    for tok in text.strip().split():
+        if tok.startswith("[") and tok.endswith("]"):
+            clean = tok[1:-1]
+            modes.append(clean)
+            active = clean
+        else:
+            modes.append(tok)
+    return tuple(modes), active
+
+
+def parse_acpi_wakeup(text: str) -> list[WakeupEntry]:
+    """Parse `/proc/acpi/wakeup` table lines."""
+    entries: list[WakeupEntry] = []
+    for line in text.splitlines():
+        s = line.strip()
+        if not s or s.lower().startswith("device"):
+            continue
+        m = re.match(r"^(\S+)\s+(S\d+)\s+\*(enabled|disabled)\s*(.*)$", s)
+        if m:
+            entries.append(
+                WakeupEntry(
+                    device=m.group(1),
+                    s_state=m.group(2),
+                    status=m.group(3),
+                    sysfs_node=m.group(4).strip(),
+                )
+            )
+    return entries
+
+
+def parse_timedatectl_local_rtc(text: str) -> bool | None:
+    """Parse `timedatectl status` output for `RTC in local TZ: yes|no`."""
+    for line in text.splitlines():
+        if "rtc in local tz" in line.lower():
+            rhs = line.split(":", 1)[-1].strip().lower()
+            if rhs in {"yes", "true", "1"}:
+                return True
+            if rhs in {"no", "false", "0"}:
+                return False
+    return None
+
+
+class SystemProbe:
+    """Read-only environment collector for dual-boot and laptop sleep diagnostics."""
+
+    def __init__(
+        self,
+        *,
+        root_dir: Path | None = None,
+        home_dir: Path | None = None,
+        env: dict[str, str] | None = None,
+        run_cmd: CmdRunner | None = None,
+        esp_free_mb_override: float | None = None,
+    ) -> None:
+        self.root_dir = Path("/") if root_dir is None else root_dir
+        self.home_dir = Path.home() if home_dir is None else home_dir
+        self.env = dict(os.environ) if env is None else dict(env)
+        self.run_cmd: CmdRunner = default_run_cmd if run_cmd is None else run_cmd
+        self.esp_free_mb_override = esp_free_mb_override
+
+    def _sys(self, abs_posix: str) -> Path:
+        return self.root_dir / abs_posix.lstrip("/")
+
+    def _read_text(self, path: Path) -> str:
+        if not path.is_file():
+            return ""
+        try:
+            return path.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            return ""
+
+    def _read_os_release(self) -> tuple[str, str, str]:
+        txt = self._read_text(self._sys("/etc/os-release"))
+        data: dict[str, str] = {}
+        for line in txt.splitlines():
+            if "=" in line and not line.lstrip().startswith("#"):
+                k, v = line.split("=", 1)
+                data[k.strip()] = v.strip().strip('"').strip("'")
+        return (
+            data.get("ID", "unknown").lower(),
+            data.get("ID_LIKE", "").lower(),
+            data.get("PRETTY_NAME", data.get("NAME", "Unknown Linux")),
+        )
+
+    def _detect_windows_presence(self, mounts: list[MountInfo]) -> tuple[bool, bool, list[str]]:
+        has_win_efi = any(
+            self._sys(p).is_file()
+            for p in (
+                "/boot/efi/EFI/Microsoft/Boot/bootmgfw.efi",
+                "/efi/EFI/Microsoft/Boot/bootmgfw.efi",
+                "/boot/EFI/Microsoft/Boot/bootmgfw.efi",
+            )
+        )
+        has_ntfs = any(m.is_ntfs for m in mounts)
+        if not has_ntfs:
+            rc, out = self.run_cmd(["lsblk", "-nr", "-o", "FSTYPE"])
+            if rc == 0 and any(ln.strip().lower() == "ntfs" for ln in out.splitlines()):
+                has_ntfs = True
+
+        hiberfils: list[str] = []
+        for m in mounts:
+            if not m.is_ntfs:
+                continue
+            mp = self._sys(m.mountpoint) if self.root_dir != Path("/") else Path(m.mountpoint)
+            for fname in ("hiberfil.sys", "Hiberfil.sys", "HIBERFIL.SYS"):
+                cand = mp / fname
+                try:
+                    if cand.is_file():
+                        hiberfils.append(str(cand))
+                        break
+                except OSError:
+                    continue
+        return has_win_efi, has_ntfs, hiberfils
+
+    def _detect_rtc_local(self) -> bool | None:
+        rc, out = self.run_cmd(["timedatectl", "status"])
+        if rc == 0 and out.strip():
+            parsed = parse_timedatectl_local_rtc(out)
+            if parsed is not None:
+                return parsed
+        adj = self._read_text(self._sys("/etc/adjtime"))
+        lines = [ln.strip().upper() for ln in adj.splitlines() if ln.strip()]
+        if len(lines) >= 3:
+            if lines[2] == "LOCAL":
+                return True
+            if lines[2] == "UTC":
+                return False
+        return None
+
+    def _detect_grub(self) -> GrubConfig:
+        p = self._sys("/etc/default/grub")
+        if not p.is_file():
+            return GrubConfig(exists=False)
+        return parse_grub_defaults(self._read_text(p), path="/etc/default/grub")
+
+    def _detect_bluetooth_paired(self, *, is_dual_boot: bool) -> int:
+        bt_dir = self._sys("/var/lib/bluetooth")
+        count = 0
+        if bt_dir.is_dir():
+            try:
+                for adapter in bt_dir.iterdir():
+                    if not adapter.is_dir():
+                        continue
+                    for dev in adapter.iterdir():
+                        if dev.is_dir() and ":" in dev.name:
+                            count += 1
+            except OSError:
+                pass
+        if count > 0 or not is_dual_boot:
+            return count
+        if self.run_cmd is default_run_cmd:
+            bt_sys = self._sys("/sys/class/bluetooth")
+            if not bt_sys.is_dir() or not any(bt_sys.iterdir()):
+                return 0
+            rc_svc, out_svc = self.run_cmd(["systemctl", "is-active", "bluetooth"])
+            if rc_svc != 0 or out_svc.strip() != "active":
+                return 0
+        rc, out = self.run_cmd(["bluetoothctl", "devices", "Paired"])
+        if rc == 0 and out.strip():
+            return sum(1 for ln in out.splitlines() if ln.strip().startswith("Device "))
+        return 0
+
+    def _detect_laptop_and_sleep(self) -> tuple[bool, tuple[str, ...], str, list[WakeupEntry]]:
+        ps_dir = self._sys("/sys/class/power_supply")
+        is_laptop = False
+        if ps_dir.is_dir():
+            try:
+                is_laptop = any(p.name.startswith("BAT") for p in ps_dir.iterdir())
+            except OSError:
+                pass
+        if not is_laptop:
+            chassis = self._read_text(self._sys("/sys/class/dmi/id/chassis_type")).strip()
+            if chassis in {"8", "9", "10", "14", "31", "32"}:
+                is_laptop = True
+
+        modes, active = parse_mem_sleep(self._read_text(self._sys("/sys/power/mem_sleep")))
+        wakeups = parse_acpi_wakeup(self._read_text(self._sys("/proc/acpi/wakeup")))
+        return is_laptop, modes, active, wakeups
+
+    def _detect_power_daemons(self) -> tuple[str, ...]:
+        active: list[str] = []
+        for svc in ("tlp", "power-profiles-daemon", "auto-cpufreq"):
+            rc, out = self.run_cmd(["systemctl", "is-active", svc])
+            if rc == 0 and out.strip() == "active":
+                active.append(svc)
+        return tuple(active)
+
+    def _detect_esp_space(self, mounts: list[MountInfo]) -> tuple[str, float | None]:
+        esp_mp = ""
+        for m in mounts:
+            if m.mountpoint in {"/boot/efi", "/efi"} or (m.mountpoint == "/boot" and m.fstype.lower() == "vfat"):
+                esp_mp = m.mountpoint
+                break
+        if not esp_mp:
+            return "", None
+        if self.esp_free_mb_override is not None:
+            return esp_mp, self.esp_free_mb_override
+        if self.root_dir != Path("/"):
+            return esp_mp, None
+        try:
+            st = os.statvfs(esp_mp)
+            free_mb = round((st.f_bavail * st.f_frsize) / (1024 * 1024), 1)
+            return esp_mp, free_mb
+        except OSError:
+            return esp_mp, None
+
+    def collect(self) -> DualBootSnapshot:
+        os_id, os_id_like, os_name = self._read_os_release()
+        mounts = parse_proc_mounts(self._read_text(self._sys("/proc/mounts")))
+        ntfs_mounts = [m for m in mounts if m.is_ntfs]
+        has_win_efi, has_ntfs, hiberfils = self._detect_windows_presence(mounts)
+        is_dual = has_win_efi or has_ntfs or bool(ntfs_mounts)
+        rtc_local = self._detect_rtc_local()
+        grub = self._detect_grub()
+        bt_count = self._detect_bluetooth_paired(is_dual_boot=is_dual)
+        is_laptop, mem_modes, mem_active, wakeups = self._detect_laptop_and_sleep()
+        power_daemons = self._detect_power_daemons()
+        esp_mp, esp_free_mb = self._detect_esp_space(mounts)
+        fs_txt = self._read_text(self._sys("/proc/filesystems"))
+        kernel_ntfs3 = "ntfs3" in fs_txt
+        ntfs3g = bool(shutil.which("ntfs-3g")) if self.run_cmd is default_run_cmd else False
+
+        return DualBootSnapshot(
+            os_id=os_id,
+            os_id_like=os_id_like,
+            os_name=os_name,
+            has_windows_efi=has_win_efi,
+            has_ntfs_partition=has_ntfs,
+            ntfs_mounts=ntfs_mounts,
+            hiberfil_paths=hiberfils,
+            rtc_in_local_tz=rtc_local,
+            grub=grub,
+            bluetooth_paired_count=bt_count,
+            is_laptop=is_laptop,
+            mem_sleep_modes=mem_modes,
+            mem_sleep_active=mem_active,
+            wakeup_entries=wakeups,
+            active_power_daemons=power_daemons,
+            esp_mountpoint=esp_mp,
+            esp_free_mb=esp_free_mb,
+            kernel_has_ntfs3=kernel_ntfs3,
+            ntfs3g_installed=ntfs3g,
+            home_dir=self.home_dir,
+        )

@@ -1,0 +1,188 @@
+"""Comprehensive unit, adversarial, and CLI end-to-end tests for dualbootdoc."""
+
+from __future__ import annotations
+
+import io
+import json
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+
+from dualbootdoc import __version__
+from dualbootdoc.cli import main
+from dualbootdoc.doctor import render_doctor_markdown, render_doctor_report, run_diagnostics
+from dualbootdoc.models import DualBootSnapshot
+from dualbootdoc.probe import (
+    SystemProbe,
+    parse_acpi_wakeup,
+    parse_grub_defaults,
+    parse_mem_sleep,
+    parse_proc_mounts,
+    parse_timedatectl_local_rtc,
+)
+from dualbootdoc.winreg import render_winreg, write_winreg_file
+
+SAMPLE_MOUNTS = """/dev/nvme0n1p5 / ext4 rw,relatime 0 0
+/dev/nvme0n1p1 /boot/efi vfat rw,relatime 0 0
+/dev/nvme0n1p3 /mnt/Windows\\040Data ntfs3 ro,relatime 0 0
+"""
+
+SAMPLE_GRUB = """# Commented line
+GRUB_DEFAULT=0
+GRUB_TIMEOUT_STYLE=hidden
+GRUB_TIMEOUT=0
+GRUB_DISABLE_OS_PROBER=true
+"""
+
+SAMPLE_WAKEUP = """Device\tS-state\t  Status   Sysfs node
+LID0\t  S4\t*enabled   platform:PNP0C0D:00
+XHC0\t  S3\t*enabled   pci:0000:00:14.0
+GLAN\t  S4\t*enabled   pci:0000:00:1f.6
+PBTN\t  S4\t*disabled  platform:PNP0C0C:00
+"""
+
+
+class DualBootDocTests(unittest.TestCase):
+    def test_parsers_handle_spaces_quotes_and_wakeup_table(self) -> None:
+        mounts = parse_proc_mounts(SAMPLE_MOUNTS)
+        ntfs = [m for m in mounts if m.is_ntfs]
+        self.assertEqual(len(ntfs), 1)
+        self.assertEqual(ntfs[0].mountpoint, "/mnt/Windows Data")
+        self.assertTrue(ntfs[0].is_readonly)
+
+        grub = parse_grub_defaults(SAMPLE_GRUB)
+        self.assertEqual(grub.disable_os_prober, "true")
+        self.assertEqual(grub.timeout, "0")
+        self.assertEqual(grub.timeout_style, "hidden")
+
+        modes, active = parse_mem_sleep("[s2idle] deep")
+        self.assertEqual(modes, ("s2idle", "deep"))
+        self.assertEqual(active, "s2idle")
+
+        wakeups = parse_acpi_wakeup(SAMPLE_WAKEUP)
+        enabled = [w.device for w in wakeups if w.status == "enabled"]
+        self.assertEqual(enabled, ["LID0", "XHC0", "GLAN"])
+
+        self.assertIs(parse_timedatectl_local_rtc("               RTC in local TZ: no\n"), False)
+        self.assertIs(parse_timedatectl_local_rtc("               RTC in local TZ: yes\n"), True)
+
+    def test_all_12_rules_trigger_on_broken_dualboot_laptop(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "root"
+            home = Path(tmp) / "home"
+            home.mkdir()
+            (root / "etc/default").mkdir(parents=True)
+            (root / "proc/acpi").mkdir(parents=True)
+            (root / "sys/power").mkdir(parents=True)
+            (root / "sys/class/power_supply/BAT0").mkdir(parents=True)
+            (root / "boot/efi/EFI/Microsoft/Boot").mkdir(parents=True)
+            (root / "mnt/Windows Data").mkdir(parents=True)
+
+            (root / "etc/os-release").write_text('ID="ubuntu"\nPRETTY_NAME="Ubuntu 24.04 LTS"\n', encoding="utf-8")
+            (root / "boot/efi/EFI/Microsoft/Boot/bootmgfw.efi").write_bytes(b"MZ")
+            (root / "mnt/Windows Data/hiberfil.sys").write_bytes(b"hiber")
+            (root / "proc/mounts").write_text(SAMPLE_MOUNTS, encoding="utf-8")
+            (root / "proc/filesystems").write_text("nodev\tsysfs\n\text4\n", encoding="utf-8")
+            (root / "etc/default/grub").write_text(SAMPLE_GRUB, encoding="utf-8")
+            (root / "sys/power/mem_sleep").write_text("[s2idle] deep\n", encoding="utf-8")
+            (root / "proc/acpi/wakeup").write_text(SAMPLE_WAKEUP, encoding="utf-8")
+
+            def fake_cmd(cmd: list[str]) -> tuple[int, str]:
+                if cmd == ["timedatectl", "status"]:
+                    return 0, "RTC in local TZ: no\n"
+                if cmd == ["bluetoothctl", "devices", "Paired"]:
+                    return 0, "Device AA:BB:CC:DD:EE:FF MX Master 3S\nDevice 11:22:33:44:55:66 AirPods\n"
+                if cmd == ["systemctl", "is-active", "tlp"]:
+                    return 0, "active\n"
+                if cmd == ["systemctl", "is-active", "power-profiles-daemon"]:
+                    return 0, "active\n"
+                return 1, ""
+
+            snap = SystemProbe(
+                root_dir=root,
+                home_dir=home,
+                run_cmd=fake_cmd,
+                esp_free_mb_override=14.2,
+            ).collect()
+
+            self.assertTrue(snap.is_dual_boot)
+            self.assertEqual(snap.pkg_manager, "apt")
+            self.assertEqual(snap.bluetooth_paired_count, 2)
+            findings = run_diagnostics(snap)
+            codes = {f.code for f in findings}
+            for expected in (
+                "DB001",
+                "DB002",
+                "DB003",
+                "DB004",
+                "DB005",
+                "DB006",
+                "DB007",
+                "DB008",
+                "DB009",
+                "DB010",
+                "DB011",
+                "DB012",
+            ):
+                self.assertIn(expected, codes, f"Expected {expected} in {codes}")
+
+            report_zh = render_doctor_report(snap, findings, lang="zh")
+            self.assertIn("双系统时间差 8 小时", report_zh)
+            md = render_doctor_markdown(snap, findings, lang="en")
+            self.assertIn("| Code | Severity | Finding | Category |", md)
+
+    def test_healthy_single_os_reports_db000(self) -> None:
+        snap = DualBootSnapshot(
+            os_id="cachyos",
+            os_id_like="arch",
+            os_name="CachyOS",
+            is_laptop=True,
+            mem_sleep_modes=("s2idle", "deep"),
+            mem_sleep_active="deep",
+            esp_mountpoint="/boot/efi",
+            esp_free_mb=320.0,
+        )
+        self.assertEqual(snap.pkg_manager, "pacman")
+        findings = run_diagnostics(snap)
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].code, "DB000")
+        self.assertEqual(findings[0].severity, "OK")
+
+    def test_winreg_crlf_generation_and_undo(self) -> None:
+        fix_reg = render_winreg(fix_rtc=True, disable_fast_startup=True, undo=False)
+        self.assertTrue(fix_reg.startswith("Windows Registry Editor Version 5.00\r\n"))
+        self.assertIn('"RealTimeIsUniversal"=dword:00000001\r\n', fix_reg)
+        self.assertIn('"HiberbootEnabled"=dword:00000000\r\n', fix_reg)
+
+        undo_reg = render_winreg(fix_rtc=True, disable_fast_startup=True, undo=True)
+        self.assertIn('"RealTimeIsUniversal"=-\r\n', undo_reg)
+        self.assertIn('"HiberbootEnabled"=dword:00000001\r\n', undo_reg)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = write_winreg_file(Path(tmp) / "fix.reg", fix_reg)
+            raw = p.read_bytes()
+            self.assertIn(b"\r\n", raw)
+
+    def test_cli_doctor_winreg_and_bundle_e2e(self) -> None:
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            rc = main(["doctor", "--json", "--lang", "en"])
+        self.assertEqual(rc, 0)
+        parsed = json.loads(buf.getvalue())
+        self.assertEqual(parsed["version"], __version__)
+        self.assertIn("findings", parsed)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp) / "rescue"
+            buf2 = io.StringIO()
+            with redirect_stdout(buf2):
+                rc2 = main(["bundle", "--out-dir", str(out_dir), "--lang", "zh"])
+            self.assertEqual(rc2, 0)
+            self.assertTrue((out_dir / "fix-windows-dualboot.reg").is_file())
+            self.assertTrue((out_dir / "undo-windows-dualboot.reg").is_file())
+            self.assertTrue((out_dir / "dualboot-report.md").is_file())
+
+
+if __name__ == "__main__":
+    unittest.main()
