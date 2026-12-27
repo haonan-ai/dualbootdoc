@@ -10,7 +10,7 @@ from dualbootdoc import __version__
 from dualbootdoc.doctor import render_doctor_markdown, render_doctor_report, run_diagnostics
 from dualbootdoc.i18n import detect_default_lang, pick
 from dualbootdoc.probe import SystemProbe
-from dualbootdoc.winreg import render_winreg, write_winreg_file
+from dualbootdoc.winreg import build_grub_recommended_diff, render_windows_powershell, render_winreg, write_winreg_file
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -34,6 +34,15 @@ def _build_parser() -> argparse.ArgumentParser:
     p_reg.add_argument("--rtc-only", action="store_true", help="Only include RealTimeIsUniversal=1 (8h clock fix)")
     p_reg.add_argument("--fast-startup-only", action="store_true", help="Only include HiberbootEnabled=0 (NTFS fix)")
     p_reg.add_argument("--undo", action="store_true", help="Generate undo .reg file restoring Windows defaults")
+
+    p_ps = sub.add_parser("winps", help="Print an auditable elevated Windows PowerShell snippet (alternative to .reg).")
+    p_ps.add_argument("--rtc-only", action="store_true", help="Only include RealTimeIsUniversal=1")
+    p_ps.add_argument("--fast-startup-only", action="store_true", help="Only include HiberbootEnabled=0")
+    p_ps.add_argument("--undo", action="store_true", help="Generate undo PowerShell snippet")
+
+    p_gd = sub.add_parser("grub-diff", help="Read-only unified diff preview for safe dual-boot `/etc/default/grub` settings.")
+    p_gd.add_argument("--lang", choices=("en", "zh"), default=None, help="Output language (en|zh)")
+    p_gd.add_argument("--grub-file", default="/etc/default/grub", help="Path to grub defaults file (default: /etc/default/grub)")
 
     p_bun = sub.add_parser("bundle", help="Write apply + undo Windows .reg files and Markdown report to a folder.")
     p_bun.add_argument("--lang", choices=("en", "zh"), default=None, help="Output language (en|zh)")
@@ -82,6 +91,28 @@ def main(argv: list[str] | None = None) -> int:
             )
         else:
             print(content, end="")
+        return 0
+
+    if args.cmd == "winps":
+        fix_rtc = not args.fast_startup_only
+        disable_fs = not args.rtc_only
+        print(render_windows_powershell(fix_rtc=fix_rtc, disable_fast_startup=disable_fs, undo=args.undo), end="")
+        return 0
+
+    if args.cmd == "grub-diff":
+        gp = Path(args.grub_file)
+        try:
+            raw = gp.read_text(encoding="utf-8", errors="ignore") if gp.is_file() else ""
+        except OSError:
+            raw = ""
+        if not raw:
+            print(pick(lang, f"Could not read {gp} (missing or unreadable).", f"未能读取 {gp}（文件不存在或无读权限）。"))
+            return 0
+        diff_txt = build_grub_recommended_diff(raw, path=str(gp))
+        if not diff_txt:
+            print(pick(lang, f"{gp} already matches recommended dual-boot GRUB settings!", f"{gp} 已符合推荐双系统配置，无需改动！"))
+        else:
+            print(diff_txt, end="")
         return 0
 
     if args.cmd == "bundle":

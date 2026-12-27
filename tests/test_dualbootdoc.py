@@ -21,7 +21,7 @@ from dualbootdoc.probe import (
     parse_proc_mounts,
     parse_timedatectl_local_rtc,
 )
-from dualbootdoc.winreg import render_winreg, write_winreg_file
+from dualbootdoc.winreg import build_grub_recommended_diff, render_windows_powershell, render_winreg, write_winreg_file
 
 SAMPLE_MOUNTS = """/dev/nvme0n1p5 / ext4 rw,relatime 0 0
 /dev/nvme0n1p1 /boot/efi vfat rw,relatime 0 0
@@ -182,6 +182,41 @@ class DualBootDocTests(unittest.TestCase):
             self.assertTrue((out_dir / "fix-windows-dualboot.reg").is_file())
             self.assertTrue((out_dir / "undo-windows-dualboot.reg").is_file())
             self.assertTrue((out_dir / "dualboot-report.md").is_file())
+
+    def test_v020_locked_boot_efi_permission_error_and_winps_and_grub_diff(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "root"
+            home = Path(tmp) / "home"
+            home.mkdir()
+            efi_dir = root / "boot/efi"
+            efi_dir.mkdir(parents=True)
+            (root / "etc").mkdir(parents=True)
+            (root / "etc/os-release").write_text('ID="ubuntu"\nPRETTY_NAME="Ubuntu 24.04"\n', encoding="utf-8")
+            # Simulate umask=0077 root-only /boot/efi causing PermissionError on stat
+            efi_dir.chmod(0o000)
+            try:
+                snap = SystemProbe(
+                    root_dir=root,
+                    home_dir=home,
+                    run_cmd=lambda cmd: (0, "Boot0001* Windows Boot Manager\n") if cmd == ["efibootmgr"] else (1, ""),
+                ).collect()
+                self.assertTrue(snap.has_windows_efi)
+                self.assertTrue(snap.is_dual_boot)
+            finally:
+                efi_dir.chmod(0o755)
+
+        ps = render_windows_powershell(fix_rtc=True, disable_fast_startup=True, undo=False)
+        self.assertIn("RealTimeIsUniversal", ps)
+        self.assertIn("HiberbootEnabled", ps)
+        self.assertIn("powercfg /a", ps)
+        ps_undo = render_windows_powershell(undo=True)
+        self.assertIn("Remove-ItemProperty", ps_undo)
+
+        diff = build_grub_recommended_diff(SAMPLE_GRUB)
+        self.assertIn("+GRUB_DEFAULT=saved", diff)
+        self.assertIn("+GRUB_SAVEDEFAULT=true", diff)
+        self.assertIn("+GRUB_DISABLE_OS_PROBER=false", diff)
+        self.assertIn("+GRUB_TIMEOUT=5", diff)
 
 
 if __name__ == "__main__":

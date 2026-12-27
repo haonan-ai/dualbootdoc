@@ -14,6 +14,20 @@ from dualbootdoc.models import DualBootSnapshot, GrubConfig, MountInfo, WakeupEn
 CmdRunner = Callable[[list[str]], tuple[int, str]]
 
 
+def _safe_is_file(path: Path) -> bool:
+    try:
+        return path.is_file()
+    except OSError:
+        return False
+
+
+def _safe_is_dir(path: Path) -> bool:
+    try:
+        return path.is_dir()
+    except OSError:
+        return False
+
+
 def default_run_cmd(cmd: list[str]) -> tuple[int, str]:
     try:
         proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=2, check=False)
@@ -130,7 +144,7 @@ class SystemProbe:
         return self.root_dir / abs_posix.lstrip("/")
 
     def _read_text(self, path: Path) -> str:
-        if not path.is_file():
+        if not _safe_is_file(path):
             return ""
         try:
             return path.read_text(encoding="utf-8", errors="ignore")
@@ -152,13 +166,17 @@ class SystemProbe:
 
     def _detect_windows_presence(self, mounts: list[MountInfo]) -> tuple[bool, bool, list[str]]:
         has_win_efi = any(
-            self._sys(p).is_file()
+            _safe_is_file(self._sys(p))
             for p in (
                 "/boot/efi/EFI/Microsoft/Boot/bootmgfw.efi",
                 "/efi/EFI/Microsoft/Boot/bootmgfw.efi",
                 "/boot/EFI/Microsoft/Boot/bootmgfw.efi",
             )
         )
+        if not has_win_efi:
+            rc_efi, out_efi = self.run_cmd(["efibootmgr"])
+            if rc_efi == 0 and "windows boot manager" in out_efi.lower():
+                has_win_efi = True
         has_ntfs = any(m.is_ntfs for m in mounts)
         if not has_ntfs:
             rc, out = self.run_cmd(["lsblk", "-nr", "-o", "FSTYPE"])
@@ -172,12 +190,9 @@ class SystemProbe:
             mp = self._sys(m.mountpoint) if self.root_dir != Path("/") else Path(m.mountpoint)
             for fname in ("hiberfil.sys", "Hiberfil.sys", "HIBERFIL.SYS"):
                 cand = mp / fname
-                try:
-                    if cand.is_file():
-                        hiberfils.append(str(cand))
-                        break
-                except OSError:
-                    continue
+                if _safe_is_file(cand):
+                    hiberfils.append(str(cand))
+                    break
         return has_win_efi, has_ntfs, hiberfils
 
     def _detect_rtc_local(self) -> bool | None:
@@ -197,20 +212,20 @@ class SystemProbe:
 
     def _detect_grub(self) -> GrubConfig:
         p = self._sys("/etc/default/grub")
-        if not p.is_file():
+        if not _safe_is_file(p):
             return GrubConfig(exists=False)
         return parse_grub_defaults(self._read_text(p), path="/etc/default/grub")
 
     def _detect_bluetooth_paired(self, *, is_dual_boot: bool) -> int:
         bt_dir = self._sys("/var/lib/bluetooth")
         count = 0
-        if bt_dir.is_dir():
+        if _safe_is_dir(bt_dir):
             try:
                 for adapter in bt_dir.iterdir():
-                    if not adapter.is_dir():
+                    if not _safe_is_dir(adapter):
                         continue
                     for dev in adapter.iterdir():
-                        if dev.is_dir() and ":" in dev.name:
+                        if _safe_is_dir(dev) and ":" in dev.name:
                             count += 1
             except OSError:
                 pass
@@ -218,7 +233,10 @@ class SystemProbe:
             return count
         if self.run_cmd is default_run_cmd:
             bt_sys = self._sys("/sys/class/bluetooth")
-            if not bt_sys.is_dir() or not any(bt_sys.iterdir()):
+            try:
+                if not _safe_is_dir(bt_sys) or not any(bt_sys.iterdir()):
+                    return 0
+            except OSError:
                 return 0
             rc_svc, out_svc = self.run_cmd(["systemctl", "is-active", "bluetooth"])
             if rc_svc != 0 or out_svc.strip() != "active":
@@ -231,7 +249,7 @@ class SystemProbe:
     def _detect_laptop_and_sleep(self) -> tuple[bool, tuple[str, ...], str, list[WakeupEntry]]:
         ps_dir = self._sys("/sys/class/power_supply")
         is_laptop = False
-        if ps_dir.is_dir():
+        if _safe_is_dir(ps_dir):
             try:
                 is_laptop = any(p.name.startswith("BAT") for p in ps_dir.iterdir())
             except OSError:

@@ -10,6 +10,8 @@
 
 [简体中文文档 (README_ZH.md)](README_ZH.md) · [Releases (`.pyz` / wheel)](https://github.com/haonan-ai/dualbootdoc/releases) · [Linux Day-1 Trilogy: `imedoc` (IME)](https://github.com/haonan-ai/imedoc) · [`crispdesk` (HiDPI & CJK Fonts)](https://github.com/haonan-ai/crispdesk)
 
+![dualbootdoc terminal demo](https://raw.githubusercontent.com/haonan-ai/dualbootdoc/main/assets/demo.svg)
+
 ---
 
 ## Why `dualbootdoc`?
@@ -39,6 +41,13 @@ uvx --from git+https://github.com/haonan-ai/dualbootdoc dualbootdoc doctor --mar
 
 # 3. Generate safe Windows fix + undo .reg bundle (fixes 8h clock drift & Fast Startup NTFS lock)
 uvx --from git+https://github.com/haonan-ai/dualbootdoc dualbootdoc bundle --out-dir ./dualboot-fix
+
+# 4. Preview read-only GRUB diff or Windows PowerShell snippet (never mutates /etc)
+uvx --from git+https://github.com/haonan-ai/dualbootdoc dualbootdoc grub-diff
+uvx --from git+https://github.com/haonan-ai/dualbootdoc dualbootdoc winps
+
+# Or zero-pip user-local install (~/.local/bin/dualbootdoc):
+curl -fsSL https://raw.githubusercontent.com/haonan-ai/dualbootdoc/main/install.sh | bash
 ```
 
 Or download the single-file `dualbootdoc.pyz` from [GitHub Releases](https://github.com/haonan-ai/dualbootdoc/releases) and run `python3 dualbootdoc.pyz doctor`.

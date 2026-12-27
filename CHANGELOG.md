@@ -2,6 +2,16 @@
 
 All notable changes to `dualbootdoc` will be documented in this file.
 
+## [0.2.0] - 2026-12-27
+
+### Added
+- **`dualbootdoc winps`**: Prints an auditable elevated Windows PowerShell snippet (fixing 8-hour UTC clock drift, disabling Fast Startup, and checking `powercfg /a`) as an alternative to `.reg` files.
+- **`dualbootdoc grub-diff`**: Read-only unified diff preview for `/etc/default/grub` (`GRUB_DISABLE_OS_PROBER=false`, `GRUB_DEFAULT=saved`, `GRUB_SAVEDEFAULT=true`, `GRUB_TIMEOUT_STYLE=menu`, `GRUB_TIMEOUT=5`) without modifying system files.
+- **Zero-pip `install.sh`** user-local installer (`~/.local/bin/dualbootdoc`) and terminal demo SVG (`assets/demo.svg`).
+
+### Fixed
+- **Hardened `umask=0077` `/boot/efi` `PermissionError` handling**: Safely catches `OSError`/`PermissionError` across all filesystem probes and falls back to `efibootmgr` for Windows Boot Manager detection on locked-down EFI partitions.
+
 ## [0.1.0] - 2026-12-27
 
 ### Added
