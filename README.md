@@ -8,7 +8,7 @@
 
 **Zero-dependency Windows + Linux dual-boot & laptop sleep/wake health doctor (`Ubuntu/Debian`, `Arch/CachyOS`, `Fedora`, `openSUSE`) + safe non-destructive Windows `.reg` fix generator.**
 
-[简体中文文档 (README_ZH.md)](README_ZH.md) · [Releases (`.pyz` / wheel)](https://github.com/haonan-ai/dualbootdoc/releases) · [Linux Day-1 Trilogy: `imedoc` (IME)](https://github.com/haonan-ai/imedoc) · [`crispdesk` (HiDPI & CJK Fonts)](https://github.com/haonan-ai/crispdesk)
+[简体中文文档 (README_ZH.md)](README_ZH.md) · [Releases (`.deb` / `.pyz` / wheel)](https://github.com/haonan-ai/dualbootdoc/releases) · [Linux Day-1 Trilogy: `imedoc` (IME)](https://github.com/haonan-ai/imedoc) · [`crispdesk` (HiDPI & CJK Fonts)](https://github.com/haonan-ai/crispdesk)
 
 ![dualbootdoc terminal demo](https://raw.githubusercontent.com/haonan-ai/dualbootdoc/main/assets/demo.svg)
 
@@ -54,7 +54,7 @@ Or download the single-file `dualbootdoc.pyz` from [GitHub Releases](https://git
 
 ---
 
-## 12 Diagnostic Rules (`DB001`–`DB012`)
+## 14 Diagnostic Rules (`DB001`–`DB014`)
 
 | Code | Category | What it detects |
 | :--- | :---: | :--- |
@@ -70,6 +70,8 @@ Or download the single-file `dualbootdoc.pyz` from [GitHub Releases](https://git
 | `DB010` | Sleep | Conflicting `tlp` and `power-profiles-daemon` running simultaneously |
 | `DB011` | ESP | EFI System Partition critically low on free space (`< 30 MB`) |
 | `DB012` | NTFS | NTFS volumes present without kernel `ntfs3` or `ntfs-3g` |
+| `DB013` | NTFS | Windows BitLocker / Device Encryption volumes (`unknown filesystem type 'BitLocker'`) |
+| `DB014` | Boot | `systemd-boot` (`Arch`/`CachyOS`/`Pop!_OS`/`Fedora`) `loader.conf` has `timeout 0` |
 
 ---
 

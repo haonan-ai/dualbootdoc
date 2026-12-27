@@ -67,6 +67,9 @@ class DualBootSnapshot:
     esp_free_mb: float | None = None
     kernel_has_ntfs3: bool = False
     ntfs3g_installed: bool = False
+    bitlocker_devices: tuple[str, ...] = ()
+    has_systemd_boot: bool = False
+    systemd_boot_timeout: str = ""
     home_dir: Path = field(default_factory=Path.home)
 
     @property
@@ -83,7 +86,12 @@ class DualBootSnapshot:
 
     @property
     def is_dual_boot(self) -> bool:
-        return self.has_windows_efi or self.has_ntfs_partition or bool(self.ntfs_mounts)
+        return (
+            self.has_windows_efi
+            or self.has_ntfs_partition
+            or bool(self.ntfs_mounts)
+            or bool(self.bitlocker_devices)
+        )
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -107,12 +115,15 @@ class DualBootSnapshot:
             "esp_free_mb": self.esp_free_mb,
             "kernel_has_ntfs3": self.kernel_has_ntfs3,
             "ntfs3g_installed": self.ntfs3g_installed,
+            "bitlocker_devices": list(self.bitlocker_devices),
+            "has_systemd_boot": self.has_systemd_boot,
+            "systemd_boot_timeout": self.systemd_boot_timeout,
         }
 
 
 @dataclass(frozen=True)
 class Finding:
-    code: str  # DB000..DB012
+    code: str  # DB000..DB014
     severity: str  # ERROR | WARN | INFO | OK
     title_en: str
     title_zh: str

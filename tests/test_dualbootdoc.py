@@ -19,6 +19,7 @@ from dualbootdoc.probe import (
     parse_grub_defaults,
     parse_mem_sleep,
     parse_proc_mounts,
+    parse_systemd_boot_loader,
     parse_timedatectl_local_rtc,
 )
 from dualbootdoc.winreg import build_grub_recommended_diff, render_windows_powershell, render_winreg, write_winreg_file
@@ -217,6 +218,33 @@ class DualBootDocTests(unittest.TestCase):
         self.assertIn("+GRUB_SAVEDEFAULT=true", diff)
         self.assertIn("+GRUB_DISABLE_OS_PROBER=false", diff)
         self.assertIn("+GRUB_TIMEOUT=5", diff)
+
+    def test_v030_bitlocker_and_systemd_boot_detection(self) -> None:
+        self.assertEqual(parse_systemd_boot_loader("# loader\ndefault arch.conf\ntimeout 0\n"), "0")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "root"
+            home = Path(tmp) / "home"
+            home.mkdir()
+            (root / "etc").mkdir(parents=True)
+            (root / "boot/loader").mkdir(parents=True)
+            (root / "etc/os-release").write_text('ID="cachyos"\nID_LIKE="arch"\nPRETTY_NAME="CachyOS"\n', encoding="utf-8")
+            (root / "boot/loader/loader.conf").write_text("default cachyos.conf\ntimeout 0\n", encoding="utf-8")
+
+            def fake_cmd(cmd: list[str]) -> tuple[int, str]:
+                if cmd == ["lsblk", "-nr", "-o", "NAME,FSTYPE"]:
+                    return 0, "nvme0n1p1 vfat\nnvme0n1p3 BitLocker\nnvme0n1p5 btrfs\n"
+                if cmd == ["timedatectl", "status"]:
+                    return 0, "RTC in local TZ: yes\n"
+                return 1, ""
+
+            snap = SystemProbe(root_dir=root, home_dir=home, run_cmd=fake_cmd).collect()
+            self.assertTrue(snap.is_dual_boot)
+            self.assertEqual(snap.bitlocker_devices, ("/dev/nvme0n1p3",))
+            self.assertTrue(snap.has_systemd_boot)
+            self.assertEqual(snap.systemd_boot_timeout, "0")
+            codes = {f.code for f in run_diagnostics(snap)}
+            self.assertIn("DB013", codes)
+            self.assertIn("DB014", codes)
 
 
 if __name__ == "__main__":

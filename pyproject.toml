@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dualbootdoc"
-version = "0.2.0"
+version = "0.3.0"
 description = "Zero-dependency Windows + Linux dual-boot & laptop sleep/wake health doctor (8h RTC clock drift, NTFS Fast Startup read-only lock, GRUB os-prober, Bluetooth re-pair, s2idle/ACPI wakeup) + safe Windows .reg fix generator."
 readme = "README.md"
 license = "MIT"

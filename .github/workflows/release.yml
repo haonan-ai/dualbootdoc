@@ -22,7 +22,7 @@ jobs:
         run: |
           ruff check src tests
           PYTHONPATH=src python -W error -m unittest discover -s tests -v
-      - name: Build sdist, wheel, and single-file .pyz
+      - name: Build sdist, wheel, single-file .pyz, and .deb
         run: |
           python -m build
           mkdir -p build/pyz
@@ -30,7 +30,9 @@ jobs:
           python -m zipapp build/pyz -m "dualbootdoc.cli:main" -p "/usr/bin/env python3" -o dist/dualbootdoc.pyz
           chmod +x dist/dualbootdoc.pyz
           ./dist/dualbootdoc.pyz --version
-          (cd dist && sha256sum *.whl *.tar.gz dualbootdoc.pyz > SHA256SUMS.txt)
+          python scripts/build_deb.py
+          dpkg-deb --info dist/dualbootdoc_*.deb
+          (cd dist && sha256sum *.whl *.tar.gz dualbootdoc.pyz *.deb > SHA256SUMS.txt)
       - name: Upload dist artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -44,6 +46,7 @@ jobs:
             dist/*.whl
             dist/*.tar.gz
             dist/dualbootdoc.pyz
+            dist/*.deb
             dist/SHA256SUMS.txt
 
   pypi:

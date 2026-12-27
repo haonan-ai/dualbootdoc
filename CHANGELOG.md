@@ -2,6 +2,13 @@
 
 All notable changes to `dualbootdoc` will be documented in this file.
 
+## [0.3.0] - 2026-12-27
+
+### Added
+- **BitLocker / Windows Device Encryption detection (`DB013`)**: Detects BitLocker-encrypted partitions via `lsblk` and provides clean `cryptsetup open --type bitlk` / Windows Settings remediation guidance.
+- **`systemd-boot` dual-boot check (`DB014`)**: Detects `systemd-boot` `loader.conf` (`timeout 0`) across `/boot/loader`, `/efi/loader`, and `/boot/efi/loader` for Arch, CachyOS, Pop!_OS, and Fedora users.
+- **Native Ubuntu/Debian `.deb` packaging (`scripts/build_deb.py`)**: GitHub Releases now ship `dualbootdoc_<version>_all.deb` alongside `.whl`, `.tar.gz`, single-file `dualbootdoc.pyz`, and `SHA256SUMS.txt`.
+
 ## [0.2.0] - 2026-12-27
 
 ### Added

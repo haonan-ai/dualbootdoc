@@ -318,6 +318,55 @@ def run_diagnostics(snapshot: DualBootSnapshot) -> list[Finding]:
             )
         )
 
+    # DB013: BitLocker / Windows Device Encryption partitions detected
+    if snapshot.bitlocker_devices:
+        devs = ", ".join(snapshot.bitlocker_devices)
+        findings.append(
+            Finding(
+                code="DB013",
+                severity="INFO",
+                title_en=f"Windows BitLocker-encrypted partition(s) detected: {devs}",
+                title_zh=f"检测到 Windows BitLocker 加密分区：{devs}",
+                detail_en=(
+                    "Mounting a BitLocker partition directly as NTFS fails with `unknown filesystem type 'BitLocker'`. "
+                    "Modern Windows 11 laptops often enable Device Encryption automatically."
+                ),
+                detail_zh=(
+                    "现代 Windows 11 笔记本默认常开启设备加密/BitLocker，在 Linux 下直接按 NTFS 挂载会报 "
+                    "`unknown filesystem type 'BitLocker'`。"
+                ),
+                suggestion_en=(
+                    "Unlock cleanly on Linux with `sudo cryptsetup open --type bitlk <dev> win_data` (requires your 48-digit "
+                    "BitLocker recovery key) or disable Device Encryption cleanly inside Windows Settings."
+                ),
+                suggestion_zh=(
+                    "在 Linux 侧可用 `sudo cryptsetup open --type bitlk <设备> win_data` 配合 48 位恢复密钥安全解锁，或在 Windows "
+                    "设置中关闭设备加密后再跨系统共享。"
+                ),
+                category="ntfs",
+            )
+        )
+
+    # DB014: systemd-boot with timeout 0 on dual-boot machines (Arch/CachyOS/Pop!_OS/Fedora)
+    if snapshot.is_dual_boot and snapshot.has_systemd_boot and snapshot.systemd_boot_timeout == "0":
+        findings.append(
+            Finding(
+                code="DB014",
+                severity="WARN",
+                title_en="`systemd-boot` has `timeout 0` in `loader.conf` (boot menu skipped on dual-boot)",
+                title_zh="检测到 `systemd-boot` 的 `loader.conf` 设置了 `timeout 0`（双系统开机菜单被跳过）",
+                detail_en=(
+                    "With `timeout 0`, `systemd-boot` jumps straight into Linux unless you hold Space during POST."
+                ),
+                detail_zh=(
+                    "`timeout 0` 会让 `systemd-boot` 直接跳过开机选择界面（除非开机狂按空格键）。"
+                ),
+                suggestion_en="Set `timeout 5` in your ESP's `loader/loader.conf` (e.g. `/boot/loader/loader.conf` or `/efi/loader/loader.conf`).",
+                suggestion_zh="将 ESP 分区下 `loader/loader.conf` 中的 `timeout 0` 改为 `timeout 5` 即可正常显示 Windows / Linux 启动菜单。",
+                category="grub",
+            )
+        )
+
     if not findings:
         findings.append(
             Finding(

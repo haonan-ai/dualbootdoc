@@ -122,6 +122,18 @@ def parse_timedatectl_local_rtc(text: str) -> bool | None:
     return None
 
 
+def parse_systemd_boot_loader(text: str) -> str:
+    """Parse `loader.conf` timeout value (e.g., `timeout 0` -> `'0'`)."""
+    for line in text.splitlines():
+        s = line.strip()
+        if not s or s.startswith("#"):
+            continue
+        parts = s.split()
+        if len(parts) >= 2 and parts[0].lower() == "timeout":
+            return parts[1].strip()
+    return ""
+
+
 class SystemProbe:
     """Read-only environment collector for dual-boot and laptop sleep diagnostics."""
 
@@ -290,14 +302,35 @@ class SystemProbe:
         except OSError:
             return esp_mp, None
 
+    def _detect_bitlocker_devices(self) -> tuple[str, ...]:
+        rc, out = self.run_cmd(["lsblk", "-nr", "-o", "NAME,FSTYPE"])
+        if rc != 0 or not out.strip():
+            return ()
+        found: list[str] = []
+        for ln in out.splitlines():
+            parts = ln.split()
+            if len(parts) >= 2 and parts[1].lower() == "bitlocker":
+                name = parts[0].lstrip("/")
+                found.append(f"/dev/{name}" if not name.startswith("dev/") else f"/{name}")
+        return tuple(found)
+
+    def _detect_systemd_boot(self) -> tuple[bool, str]:
+        for rel in ("/boot/loader/loader.conf", "/efi/loader/loader.conf", "/boot/efi/loader/loader.conf"):
+            p = self._sys(rel)
+            if _safe_is_file(p):
+                return True, parse_systemd_boot_loader(self._read_text(p))
+        return False, ""
+
     def collect(self) -> DualBootSnapshot:
         os_id, os_id_like, os_name = self._read_os_release()
         mounts = parse_proc_mounts(self._read_text(self._sys("/proc/mounts")))
         ntfs_mounts = [m for m in mounts if m.is_ntfs]
         has_win_efi, has_ntfs, hiberfils = self._detect_windows_presence(mounts)
-        is_dual = has_win_efi or has_ntfs or bool(ntfs_mounts)
+        bitlocker_devices = self._detect_bitlocker_devices()
+        is_dual = has_win_efi or has_ntfs or bool(ntfs_mounts) or bool(bitlocker_devices)
         rtc_local = self._detect_rtc_local()
         grub = self._detect_grub()
+        has_sd_boot, sd_boot_timeout = self._detect_systemd_boot()
         bt_count = self._detect_bluetooth_paired(is_dual_boot=is_dual)
         is_laptop, mem_modes, mem_active, wakeups = self._detect_laptop_and_sleep()
         power_daemons = self._detect_power_daemons()
@@ -326,5 +359,8 @@ class SystemProbe:
             esp_free_mb=esp_free_mb,
             kernel_has_ntfs3=kernel_ntfs3,
             ntfs3g_installed=ntfs3g,
+            bitlocker_devices=bitlocker_devices,
+            has_systemd_boot=has_sd_boot,
+            systemd_boot_timeout=sd_boot_timeout,
             home_dir=self.home_dir,
         )
