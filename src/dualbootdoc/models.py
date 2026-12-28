@@ -70,6 +70,12 @@ class DualBootSnapshot:
     bitlocker_devices: tuple[str, ...] = ()
     has_systemd_boot: bool = False
     systemd_boot_timeout: str = ""
+    nvidia_driver_loaded: bool = False
+    nvidia_preserve_vram: bool | None = None
+    nvidia_disabled_sleep_services: tuple[str, ...] = ()
+    kernel_lockdown_mode: str = ""
+    os_prober_installed: bool | None = None
+    fstab_unsafe_ntfs: tuple[str, ...] = ()
     home_dir: Path = field(default_factory=Path.home)
 
     @property
@@ -118,12 +124,18 @@ class DualBootSnapshot:
             "bitlocker_devices": list(self.bitlocker_devices),
             "has_systemd_boot": self.has_systemd_boot,
             "systemd_boot_timeout": self.systemd_boot_timeout,
+            "nvidia_driver_loaded": self.nvidia_driver_loaded,
+            "nvidia_preserve_vram": self.nvidia_preserve_vram,
+            "nvidia_disabled_sleep_services": list(self.nvidia_disabled_sleep_services),
+            "kernel_lockdown_mode": self.kernel_lockdown_mode,
+            "os_prober_installed": self.os_prober_installed,
+            "fstab_unsafe_ntfs": list(self.fstab_unsafe_ntfs),
         }
 
 
 @dataclass(frozen=True)
 class Finding:
-    code: str  # DB000..DB014
+    code: str  # DB000..DB018
     severity: str  # ERROR | WARN | INFO | OK
     title_en: str
     title_zh: str

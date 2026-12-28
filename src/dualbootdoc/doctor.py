@@ -1,7 +1,10 @@
-"""Structured 12-rule Windows + Linux dual-boot & laptop sleep diagnostic engine."""
+"""Structured 18-rule Windows + Linux dual-boot & laptop sleep diagnostic engine + HTML/Markdown renderers."""
 
 from __future__ import annotations
 
+import html
+
+from dualbootdoc import __version__
 from dualbootdoc.i18n import pick
 from dualbootdoc.models import DualBootSnapshot, Finding
 
@@ -11,9 +14,7 @@ SUSPECT_WAKEUP_PREFIXES = ("XHC", "EHC", "OHC", "UHC", "USB", "GLAN", "RP")
 def _update_grub_cmd(pkg_manager: str) -> str:
     if pkg_manager == "apt":
         return "sudo update-grub"
-    if pkg_manager == "dnf":
-        return "sudo grub2-mkconfig -o /boot/grub2/grub.cfg"
-    if pkg_manager == "zypper":
+    if pkg_manager in {"dnf", "zypper"}:
         return "sudo grub2-mkconfig -o /boot/grub2/grub.cfg"
     return "sudo grub-mkconfig -o /boot/grub/grub.cfg"
 
@@ -28,8 +29,18 @@ def _ntfs_pkg_cmd(pkg_manager: str) -> str:
     return "sudo apt install ntfs-3g"
 
 
+def _os_prober_pkg_cmd(pkg_manager: str) -> str:
+    if pkg_manager == "pacman":
+        return "sudo pacman -S --needed os-prober"
+    if pkg_manager == "dnf":
+        return "sudo dnf install os-prober"
+    if pkg_manager == "zypper":
+        return "sudo zypper install os-prober"
+    return "sudo apt install os-prober"
+
+
 def run_diagnostics(snapshot: DualBootSnapshot) -> list[Finding]:
-    """Evaluate all 12 dual-boot and laptop sleep/wake diagnostic rules."""
+    """Evaluate all 18 dual-boot and laptop sleep/wake diagnostic rules."""
     findings: list[Finding] = []
 
     # DB001: Windows + Linux 8-hour RTC clock drift
@@ -199,12 +210,12 @@ def run_diagnostics(snapshot: DualBootSnapshot) -> list[Finding]:
                     "同一块蓝牙网卡在 Windows 和 Linux 下会生成不同的 LinkKey，导致耳机/鼠标每次切换系统都要删除重配。"
                 ),
                 suggestion_en=(
-                    "Pair on Linux first, then on Windows, and copy the Windows `HKLM\\SYSTEM\\CurrentControlSet\\Services\\BTHPORT\\Parameters\\Keys` "
-                    "LinkKey into `/var/lib/bluetooth/<ADAPTER>/<DEVICE>/info` (or use `bt-dualboot`)."
+                    "Run `dualbootdoc bt-guide` for the exact read-only step-by-step LinkKey sync playbook between Windows "
+                    "(`BTHPORT\\Parameters\\Keys`) and `/var/lib/bluetooth/<ADAPTER>/<DEVICE>/info`."
                 ),
                 suggestion_zh=(
-                    "先在 Linux 配对再在 Windows 配对，然后将 Windows 注册表 `BTHPORT\\Parameters\\Keys` 里的 LinkKey 同步到 "
-                    "`/var/lib/bluetooth/<适配器MAC>/<设备MAC>/info` 并重启 bluetooth 服务即可双系统无缝秒连。"
+                    "运行 `dualbootdoc bt-guide --lang zh` 查看完整无损同步步骤：将 Windows 注册表 `BTHPORT\\Parameters\\Keys` "
+                    "的 LinkKey 同步到 `/var/lib/bluetooth/<适配器MAC>/<设备MAC>/info` 即可双系统无缝秒连。"
                 ),
                 category="bluetooth",
             )
@@ -367,6 +378,131 @@ def run_diagnostics(snapshot: DualBootSnapshot) -> list[Finding]:
             )
         )
 
+    # DB015: NVIDIA proprietary driver loaded without VRAM preservation or sleep systemd hooks
+    if snapshot.nvidia_driver_loaded and (
+        snapshot.nvidia_preserve_vram is False or bool(snapshot.nvidia_disabled_sleep_services)
+    ):
+        problems_en: list[str] = []
+        problems_zh: list[str] = []
+        if snapshot.nvidia_preserve_vram is False:
+            problems_en.append("`PreserveVideoMemoryAllocations=0`")
+            problems_zh.append("`PreserveVideoMemoryAllocations=0`（未保留显存状态）")
+        if snapshot.nvidia_disabled_sleep_services:
+            svcs = ", ".join(snapshot.nvidia_disabled_sleep_services)
+            problems_en.append(f"disabled systemd hooks: {svcs}")
+            problems_zh.append(f"未启用的休眠钩子服务：{svcs}")
+        findings.append(
+            Finding(
+                code="DB015",
+                severity="WARN",
+                title_en=f"NVIDIA suspend/resume black-screen risk ({'; '.join(problems_en)})",
+                title_zh=f"检测到 NVIDIA 休眠唤醒黑屏/花屏隐患（{'；'.join(problems_zh)}）",
+                detail_en=(
+                    "With proprietary NVIDIA drivers on Wayland/X11, waking from suspend often freezes the desktop or corrupts "
+                    "OpenGL/Vulkan textures unless `NVreg_PreserveVideoMemoryAllocations=1` and the `nvidia-suspend`/`resume`/`hibernate` "
+                    "systemd units are enabled."
+                ),
+                detail_zh=(
+                    "Linux 下使用 NVIDIA 专有驱动时，若未开启 `NVreg_PreserveVideoMemoryAllocations=1` 或未启用 "
+                    "`nvidia-suspend`/`nvidia-resume`/`nvidia-hibernate` 服务，合盖/待机唤醒极易黑屏死机或桌面纹理撕裂。"
+                ),
+                suggestion_en=(
+                    "Add `options nvidia NVreg_PreserveVideoMemoryAllocations=1` to `/etc/modprobe.d/nvidia-power.conf`, "
+                    "regenerate initramfs, and run `sudo systemctl enable nvidia-suspend nvidia-resume nvidia-hibernate`."
+                ),
+                suggestion_zh=(
+                    "在 `/etc/modprobe.d/nvidia-power.conf` 写入 `options nvidia NVreg_PreserveVideoMemoryAllocations=1` 并更新 initramfs，"
+                    "再执行 `sudo systemctl enable nvidia-suspend nvidia-resume nvidia-hibernate`。"
+                ),
+                category="sleep",
+            )
+        )
+
+    # DB016: Secure Boot Kernel Lockdown active (blocks Linux hibernation / unsigned DKMS)
+    if snapshot.kernel_lockdown_mode in {"integrity", "confidentiality"} and (snapshot.is_dual_boot or snapshot.is_laptop):
+        findings.append(
+            Finding(
+                code="DB016",
+                severity="INFO",
+                title_en=f"Kernel Lockdown is active (`{snapshot.kernel_lockdown_mode}`, typically enabled by Windows 11 Secure Boot)",
+                title_zh=f"内核处于 Secure Boot Lockdown 状态（`{snapshot.kernel_lockdown_mode}`，休眠到磁盘将被内核拦截）",
+                detail_en=(
+                    "When Windows 11 requires Secure Boot, Linux automatically enforces Kernel Lockdown, which makes "
+                    "`systemctl hibernate` fail with `Operation not permitted` and rejects unsigned DKMS kernel modules."
+                ),
+                detail_zh=(
+                    "Windows 11 双系统开启 Secure Boot 后，Linux 会自动启用 Kernel Lockdown，导致 `systemctl hibernate` "
+                    "直接报 `Operation not permitted`（且拒绝加载未签名 DKMS 驱动模块）。"
+                ),
+                suggestion_en=(
+                    "This is expected under Secure Boot. Use suspend-to-RAM (`deep`) instead of hibernate, or enroll a MOK key "
+                    "(`mokutil`) if you need custom DKMS modules while keeping Windows 11 Secure Boot enabled."
+                ),
+                suggestion_zh=(
+                    "这是 Secure Boot 下的正常安全限制：日常请改用内存待机（`deep`），若需加载自编译驱动请用 `mokutil` 注册 MOK 密钥，无需为省事强关 Secure Boot 影响 Windows 11。"
+                ),
+                category="sleep",
+            )
+        )
+
+    # DB017: GRUB os-prober is enabled (or not disabled) on dual-boot, but `os-prober` binary is not installed
+    if (
+        snapshot.is_dual_boot
+        and snapshot.grub.exists
+        and snapshot.grub.disable_os_prober.lower() != "true"
+        and snapshot.os_prober_installed is False
+    ):
+        inst_cmd = _os_prober_pkg_cmd(snapshot.pkg_manager)
+        upd = _update_grub_cmd(snapshot.pkg_manager)
+        findings.append(
+            Finding(
+                code="DB017",
+                severity="WARN",
+                title_en="GRUB is configured for dual-boot, but the `os-prober` package is not installed",
+                title_zh="GRUB 未禁用 `os-prober`，但系统里根本没有安装 `os-prober` 软件包",
+                detail_en=(
+                    "Even with `GRUB_DISABLE_OS_PROBER=false`, regenerating `grub.cfg` silently skips Windows Boot Manager "
+                    "if the `os-prober` binary is missing (a classic Arch/CachyOS/minimal install trap)."
+                ),
+                detail_zh=(
+                    "即使改了 `GRUB_DISABLE_OS_PROBER=false`，如果没装 `os-prober`（Arch/CachyOS/最小化安装极常见），"
+                    "重新生成 GRUB 配置时依然扫不出 Windows 启动项。"
+                ),
+                suggestion_en=f"Install it first: `{inst_cmd}`, then run `{upd}`.",
+                suggestion_zh=f"先安装：`{inst_cmd}`，再运行 `{upd}` 即可扫描出 Windows。",
+                category="grub",
+            )
+        )
+
+    # DB018: `/etc/fstab` hard-mounts NTFS volume without `nofail` (Emergency Mode boot trap)
+    if snapshot.fstab_unsafe_ntfs:
+        mps = ", ".join(snapshot.fstab_unsafe_ntfs)
+        findings.append(
+            Finding(
+                code="DB018",
+                severity="ERROR",
+                title_en=f"`/etc/fstab` mounts NTFS partition(s) without `nofail`: {mps}",
+                title_zh=f"`/etc/fstab` 挂载了 NTFS 分区但缺少 `nofail` 选项：{mps}",
+                detail_en=(
+                    "Hard-mounting a Windows NTFS drive in `/etc/fstab` without `nofail` will drop Linux straight into "
+                    "Emergency Mode (`Give root password for maintenance`) whenever Windows Fast Startup leaves the disk dirty "
+                    "or a secondary drive is unplugged."
+                ),
+                detail_zh=(
+                    "在 `/etc/fstab` 自动挂载 Windows NTFS 分区却不加 `nofail`，一旦 Windows 快速启动锁盘或副盘未接上，"
+                    "Linux 开机会直接卡死进入 Emergency Mode 急救命令行！"
+                ),
+                suggestion_en=(
+                    "Append `nofail,x-systemd.device-timeout=5` to the NTFS mount options in `/etc/fstab` and test with "
+                    "`sudo mount -a` before rebooting."
+                ),
+                suggestion_zh=(
+                    "请为 `/etc/fstab` 中对应 NTFS 行的挂载选项加上 `nofail,x-systemd.device-timeout=5`，并用 `sudo mount -a` 校验无误后再重启。"
+                ),
+                category="ntfs",
+            )
+        )
+
     if not findings:
         findings.append(
             Finding(
@@ -374,8 +510,8 @@ def run_diagnostics(snapshot: DualBootSnapshot) -> list[Finding]:
                 severity="OK",
                 title_en="Dual-boot and sleep/wake configuration looks healthy!",
                 title_zh="双系统与休眠唤醒状态健康！",
-                detail_en="No clock drift, NTFS read-only locks, GRUB hiding traps, or power daemon conflicts detected.",
-                detail_zh="未检测到时间差 8 小时、NTFS 只读锁、GRUB 隐藏或电源服务冲突。",
+                detail_en="No clock drift, NTFS read-only/fstab locks, GRUB hiding traps, NVIDIA suspend bugs, or power daemon conflicts detected.",
+                detail_zh="未检测到时间差 8 小时、NTFS 只读/fstab 风险、GRUB 隐藏、NVIDIA 休眠坑或电源服务冲突。",
             )
         )
 
@@ -394,6 +530,7 @@ def render_doctor_report(snapshot: DualBootSnapshot, findings: list[Finding], *,
         f"  RTC LocalTZ : {snapshot.rtc_in_local_tz}",
         f"  Sleep Mode  : {snapshot.mem_sleep_active or 'n/a'} (modes: {', '.join(snapshot.mem_sleep_modes) or 'n/a'}) | laptop={snapshot.is_laptop}",
         f"  ESP Space   : {f'{snapshot.esp_free_mb:.1f} MB free ({snapshot.esp_mountpoint})' if snapshot.esp_free_mb is not None else 'n/a'}",
+        f"  Lockdown/NV : lockdown={snapshot.kernel_lockdown_mode or 'n/a'} | nvidia={snapshot.nvidia_driver_loaded}",
         "",
         pick(lang, f"[Diagnostic Findings ({len(findings)})]", f"[诊断结果（共 {len(findings)} 项）]"),
     ]
@@ -419,7 +556,7 @@ def render_doctor_markdown(snapshot: DualBootSnapshot, findings: list[Finding], 
         "",
         f"- **OS**: `{snapshot.os_name}` (`{snapshot.pkg_manager}`)",
         f"- **Dual-Boot Detected**: `{'yes' if snapshot.is_dual_boot else 'no'}` (Windows EFI=`{snapshot.has_windows_efi}`, NTFS=`{snapshot.has_ntfs_partition}`)",
-        f"- **RTC Local TZ**: `{snapshot.rtc_in_local_tz}` | **Sleep**: `{snapshot.mem_sleep_active or 'n/a'}`",
+        f"- **RTC Local TZ**: `{snapshot.rtc_in_local_tz}` | **Sleep**: `{snapshot.mem_sleep_active or 'n/a'}` | **Lockdown**: `{snapshot.kernel_lockdown_mode or 'n/a'}`",
         "",
         "| Code | Severity | Finding | Category |",
         "| :--- | :---: | :--- | :---: |",
@@ -428,3 +565,127 @@ def render_doctor_markdown(snapshot: DualBootSnapshot, findings: list[Finding], 
         title = (f.title_zh if lang == "zh" else f.title_en).replace("|", "\\|")
         lines.append(f"| `{f.code}` | `{f.severity}` | {title} | `{f.category or 'ok'}` |")
     return "\n".join(lines)
+
+
+def render_doctor_html(snapshot: DualBootSnapshot, findings: list[Finding], *, lang: str = "en") -> str:
+    """Render a zero-dependency, self-contained offline HTML5 diagnostic dashboard."""
+    e = html.escape
+    counts = {"ERROR": 0, "WARN": 0, "INFO": 0, "OK": 0}
+    for f in findings:
+        counts[f.severity] = counts.get(f.severity, 0) + 1
+
+    title_txt = (
+        "dualbootdoc 双系统与休眠体检报告"
+        if lang == "zh"
+        else "dualbootdoc — Dual-Boot & Sleep Health Report"
+    )
+    subtitle = (
+        "100% 本地只读诊断（未修改任何系统文件或分区表）"
+        if lang == "zh"
+        else "100% read-only local diagnostic report (no system files or partitions modified)"
+    )
+
+    cards_html: list[str] = []
+    for f in findings:
+        t = f.title_zh if lang == "zh" else f.title_en
+        d = f.detail_zh if lang == "zh" else f.detail_en
+        s = f.suggestion_zh if lang == "zh" else f.suggestion_en
+        sev_cls = f.severity.lower()
+        cat_badge = f'<span class="chip">{e(f.category or "ok")}</span>'
+        sug_block = (
+            f'<div class="sug"><strong>{e(pick(lang, "Suggested Fix:", "修复建议："))}</strong> {e(s)}</div>'
+            if s
+            else ""
+        )
+        cards_html.append(
+            f"""<article class="card sev-{sev_cls}">
+  <div class="card-head">
+    <span class="badge sev-{sev_cls}">{e(f.severity)}</span>
+    <code class="code">{e(f.code)}</code>
+    {cat_badge}
+  </div>
+  <h3>{e(t)}</h3>
+  <p>{e(d)}</p>
+  {sug_block}
+</article>"""
+        )
+
+    esp_str = (
+        f"{snapshot.esp_free_mb:.1f} MB ({snapshot.esp_mountpoint})"
+        if snapshot.esp_free_mb is not None
+        else "n/a"
+    )
+    return f"""<!DOCTYPE html>
+<html lang="{e('zh-CN' if lang == 'zh' else 'en')}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{e(title_txt)}</title>
+<style>
+  :root {{
+    --bg: #f8fafc; --fg: #0f172a; --muted: #475569; --card: #ffffff; --border: #e2e8f0;
+    --err: #dc2626; --warn: #d97706; --info: #2563eb; --ok: #16a34a;
+  }}
+  @media (prefers-color-scheme: dark) {{
+    :root {{
+      --bg: #0b1220; --fg: #e2e8f0; --muted: #94a3b8; --card: #111a2e; --border: #1e293b;
+      --err: #f87171; --warn: #fbbf24; --info: #60a5fa; --ok: #4ade80;
+    }}
+  }}
+  * {{ box-sizing: border-box; }}
+  body {{ margin: 0; font-family: system-ui, -apple-system, "Noto Sans CJK SC", sans-serif; background: var(--bg); color: var(--fg); line-height: 1.55; }}
+  .wrap {{ max-width: 920px; margin: 0 auto; padding: 28px 18px 56px; }}
+  header h1 {{ margin: 0 0 4px; font-size: 1.55rem; }}
+  header p {{ margin: 0 0 18px; color: var(--muted); font-size: 0.92rem; }}
+  .kpis {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-bottom: 18px; }}
+  .kpi {{ background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }}
+  .kpi .num {{ font-size: 1.5rem; font-weight: 700; }}
+  .kpi .lbl {{ font-size: 0.8rem; color: var(--muted); }}
+  .meta {{ background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; margin-bottom: 20px; display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px 16px; font-size: 0.9rem; }}
+  .card {{ background: var(--card); border: 1px solid var(--border); border-left: 4px solid var(--border); border-radius: 10px; padding: 14px 16px; margin-bottom: 12px; }}
+  .card.sev-error {{ border-left-color: var(--err); }}
+  .card.sev-warn {{ border-left-color: var(--warn); }}
+  .card.sev-info {{ border-left-color: var(--info); }}
+  .card.sev-ok {{ border-left-color: var(--ok); }}
+  .card-head {{ display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }}
+  .badge {{ font-size: 0.72rem; font-weight: 700; padding: 2px 8px; border-radius: 999px; color: #fff; }}
+  .badge.sev-error {{ background: var(--err); }}
+  .badge.sev-warn {{ background: var(--warn); }}
+  .badge.sev-info {{ background: var(--info); }}
+  .badge.sev-ok {{ background: var(--ok); }}
+  .code {{ font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.85rem; opacity: 0.85; }}
+  .chip {{ font-size: 0.72rem; border: 1px solid var(--border); padding: 1px 7px; border-radius: 999px; color: var(--muted); }}
+  .card h3 {{ margin: 4px 0 6px; font-size: 1.02rem; }}
+  .card p {{ margin: 0 0 8px; color: var(--muted); font-size: 0.92rem; }}
+  .sug {{ background: rgba(37, 99, 235, 0.08); border-radius: 8px; padding: 8px 10px; font-size: 0.88rem; }}
+  footer {{ margin-top: 24px; font-size: 0.8rem; color: var(--muted); text-align: center; }}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>{e(title_txt)}</h1>
+    <p>{e(subtitle)} · dualbootdoc v{e(__version__)}</p>
+  </header>
+  <section class="kpis">
+    <div class="kpi"><div class="num" style="color:var(--err)">{counts['ERROR']}</div><div class="lbl">ERROR</div></div>
+    <div class="kpi"><div class="num" style="color:var(--warn)">{counts['WARN']}</div><div class="lbl">WARN</div></div>
+    <div class="kpi"><div class="num" style="color:var(--info)">{counts['INFO']}</div><div class="lbl">INFO</div></div>
+    <div class="kpi"><div class="num" style="color:var(--ok)">{counts['OK']}</div><div class="lbl">OK</div></div>
+  </section>
+  <section class="meta">
+    <div><strong>OS:</strong> {e(snapshot.os_name)} ({e(snapshot.pkg_manager)})</div>
+    <div><strong>Dual-Boot:</strong> {e('yes' if snapshot.is_dual_boot else 'no')}</div>
+    <div><strong>RTC Local TZ:</strong> {e(str(snapshot.rtc_in_local_tz))}</div>
+    <div><strong>Sleep Mode:</strong> {e(snapshot.mem_sleep_active or 'n/a')} (laptop={e(str(snapshot.is_laptop))})</div>
+    <div><strong>ESP Free:</strong> {e(esp_str)}</div>
+    <div><strong>Lockdown / NVIDIA:</strong> {e(snapshot.kernel_lockdown_mode or 'n/a')} / {e(str(snapshot.nvidia_driver_loaded))}</div>
+  </section>
+  <main>
+    {''.join(cards_html)}
+  </main>
+  <footer>Generated offline by dualbootdoc v{e(__version__)} — zero external requests, zero telemetry.</footer>
+</div>
+</body>
+</html>
+"""

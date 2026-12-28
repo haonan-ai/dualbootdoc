@@ -1,4 +1,4 @@
-"""Safe, non-destructive Windows Registry (.reg) fix & undo generator for dual-booting."""
+"""Safe, non-destructive Windows Registry (.reg) fix & undo generator + Bluetooth LinkKey sync playbook."""
 
 from __future__ import annotations
 
@@ -99,6 +99,80 @@ def render_windows_powershell(*, fix_rtc: bool = True, disable_fast_startup: boo
         )
     lines.append("powercfg /a")
     return "\n".join(lines) + "\n"
+
+
+def render_bluetooth_sync_guide(*, lang: str = "en") -> str:
+    """Render a read-only, auditable Windows + Linux Bluetooth LinkKey sync playbook."""
+    if lang == "zh":
+        return f"""# dualbootdoc v{__version__} — Windows + Linux 双系统蓝牙无缝秒连指南（只读安全手册）
+
+核心原理：同一块蓝牙网卡在两个系统里 MAC 地址相同，必须让 Linux 使用 Windows 最后一次配对生成的密钥（LinkKey / BLE LTK），否则切回 Windows 会立即掉线。
+
+## 第 1 步：配对顺序（切勿反过来！）
+1. 先在 **Linux** 下正常配对你的蓝牙耳机/鼠标；
+2. 再重启进 **Windows**，用同一设备再配对一次（此时 Windows 保存了最新的 LinkKey）。
+
+## 第 2 步：在 Windows 导出蓝牙密钥（需要 SYSTEM 权限）
+Windows 普通管理员无法直接读取 `BTHPORT\\Parameters\\Keys`，请用微软官方 Sysinternals `PsExec`：
+```powershell
+# 管理员 PowerShell 中以 SYSTEM 身份打开注册表编辑器
+psexec -s -i regedit.exe
+```
+定位到：
+`HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\BTHPORT\\Parameters\\Keys\\<蓝牙适配器MAC>`
+
+- **传统蓝牙（Classic / 耳机）**：记录 `<设备MAC>` 对应的 16 字节十六进制值，去掉空格并转为**大写**（32 位十六进制字符串）。
+- **低功耗蓝牙（BLE / 现代罗技鼠标、AirPods）**：进入 `<设备MAC>` 子键，记录 `LTK`、`ERand`（倒序转十进制）、`EDIV`（十进制）以及 `KeyLength`。
+
+## 第 3 步：切回 Linux 写入 BlueZ 配置并重启服务
+```bash
+# 查看适配器与设备目录（需要 sudo）
+sudo ls /var/lib/bluetooth/
+
+# 备份原文件后编辑对应设备的 info 文件
+sudo cp /var/lib/bluetooth/<ADAPTER_MAC>/<DEVICE_MAC>/info /var/lib/bluetooth/<ADAPTER_MAC>/<DEVICE_MAC>/info.bak
+sudo nano /var/lib/bluetooth/<ADAPTER_MAC>/<DEVICE_MAC>/info
+```
+将 `[LinkKey]` 下的 `Key=` 替换为第 2 步的大写 32 位密钥（若是 BLE 设备，同步 `[LongTermKey]` 下的 `Key`/`EncSize`/`EDiv`/`Rand`，且注意现代鼠标可能会在重配时变化随机 MAC，文件夹名须与 Windows 子键一致）。
+
+```bash
+# 立即生效
+sudo systemctl restart bluetooth
+```
+"""
+
+    return f"""# dualbootdoc v{__version__} — Windows + Linux Dual-Boot Bluetooth Sync Playbook
+
+Why it happens: both OSes share the exact same Bluetooth adapter MAC address, so whichever OS paired last invalidates the other OS's LinkKey.
+
+## Step 1: Pair in the Right Order
+1. Pair your headphones/mouse on **Linux** first.
+2. Reboot into **Windows** and pair the exact same device there (Windows now holds the newest key).
+
+## Step 2: Read the Key on Windows (SYSTEM Privilege Required)
+Standard Administrator cannot read `BTHPORT\\Parameters\\Keys`; use Microsoft Sysinternals `PsExec`:
+```powershell
+# Run in an elevated PowerShell prompt
+psexec -s -i regedit.exe
+```
+Navigate to:
+`HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\BTHPORT\\Parameters\\Keys\\<ADAPTER_MAC>`
+
+- **Bluetooth Classic (most headphones)**: copy the 16-byte hex value for `<DEVICE_MAC>`, remove spaces, and convert to **UPPERCASE** (32 hex chars).
+- **Bluetooth LE (modern mice / newer earbuds)**: open the `<DEVICE_MAC>` subkey and record `LTK`, `ERand` (little-endian to decimal), `EDIV` (decimal), and `KeyLength`.
+
+## Step 3: Update BlueZ on Linux and Restart Bluetooth
+```bash
+sudo ls /var/lib/bluetooth/
+sudo cp /var/lib/bluetooth/<ADAPTER_MAC>/<DEVICE_MAC>/info /var/lib/bluetooth/<ADAPTER_MAC>/<DEVICE_MAC>/info.bak
+sudo nano /var/lib/bluetooth/<ADAPTER_MAC>/<DEVICE_MAC>/info
+```
+Replace `Key=` under `[LinkKey]` with the uppercase 32-char hex string from Step 2 (for BLE, update `[LongTermKey]` `Key`/`EncSize`/`EDiv`/`Rand` and match any rotated random device MAC folder name).
+
+```bash
+sudo systemctl restart bluetooth
+```
+"""
 
 
 def build_grub_recommended_diff(existing_text: str, *, path: str = "/etc/default/grub") -> str:

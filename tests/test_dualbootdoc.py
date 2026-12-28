@@ -11,18 +11,27 @@ from pathlib import Path
 
 from dualbootdoc import __version__
 from dualbootdoc.cli import main
-from dualbootdoc.doctor import render_doctor_markdown, render_doctor_report, run_diagnostics
+from dualbootdoc.doctor import render_doctor_html, render_doctor_markdown, render_doctor_report, run_diagnostics
 from dualbootdoc.models import DualBootSnapshot
 from dualbootdoc.probe import (
     SystemProbe,
     parse_acpi_wakeup,
+    parse_fstab_unsafe_ntfs,
     parse_grub_defaults,
+    parse_kernel_lockdown,
     parse_mem_sleep,
+    parse_nvidia_params,
     parse_proc_mounts,
     parse_systemd_boot_loader,
     parse_timedatectl_local_rtc,
 )
-from dualbootdoc.winreg import build_grub_recommended_diff, render_windows_powershell, render_winreg, write_winreg_file
+from dualbootdoc.winreg import (
+    build_grub_recommended_diff,
+    render_bluetooth_sync_guide,
+    render_windows_powershell,
+    render_winreg,
+    write_winreg_file,
+)
 
 SAMPLE_MOUNTS = """/dev/nvme0n1p5 / ext4 rw,relatime 0 0
 /dev/nvme0n1p1 /boot/efi vfat rw,relatime 0 0
@@ -41,6 +50,13 @@ LID0\t  S4\t*enabled   platform:PNP0C0D:00
 XHC0\t  S3\t*enabled   pci:0000:00:14.0
 GLAN\t  S4\t*enabled   pci:0000:00:1f.6
 PBTN\t  S4\t*disabled  platform:PNP0C0C:00
+"""
+
+SAMPLE_FSTAB = """# /etc/fstab
+UUID=1111 / ext4 errors=remount-ro 0 1
+UUID=2222 /mnt/SafeWin ntfs3 defaults,nofail,uid=1000 0 0
+UUID=3333 /mnt/NoAuto ntfs-3g defaults,noauto 0 0
+UUID=4444 /mnt/Shared\\040NTFS ntfs3 defaults,uid=1000 0 0
 """
 
 
@@ -68,7 +84,17 @@ class DualBootDocTests(unittest.TestCase):
         self.assertIs(parse_timedatectl_local_rtc("               RTC in local TZ: no\n"), False)
         self.assertIs(parse_timedatectl_local_rtc("               RTC in local TZ: yes\n"), True)
 
-    def test_all_12_rules_trigger_on_broken_dualboot_laptop(self) -> None:
+        self.assertIs(parse_nvidia_params("ResmanDebugLevel: 0\nPreserveVideoMemoryAllocations: 0\n"), False)
+        self.assertIs(parse_nvidia_params("PreserveVideoMemoryAllocations: 1\n"), True)
+        self.assertIsNone(parse_nvidia_params("OtherParam: 1\n"))
+
+        self.assertEqual(parse_kernel_lockdown("[none] integrity confidentiality\n"), "none")
+        self.assertEqual(parse_kernel_lockdown("none [integrity] confidentiality\n"), "integrity")
+        self.assertEqual(parse_kernel_lockdown("none integrity [confidentiality]\n"), "confidentiality")
+
+        self.assertEqual(parse_fstab_unsafe_ntfs(SAMPLE_FSTAB), ("/mnt/Shared NTFS",))
+
+    def test_all_12_core_rules_trigger_on_broken_dualboot_laptop(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "root"
             home = Path(tmp) / "home"
@@ -133,6 +159,75 @@ class DualBootDocTests(unittest.TestCase):
             md = render_doctor_markdown(snap, findings, lang="en")
             self.assertIn("| Code | Severity | Finding | Category |", md)
 
+    def test_v040_nvidia_lockdown_os_prober_and_fstab_rules(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "root"
+            home = Path(tmp) / "home"
+            home.mkdir()
+            (root / "etc/default").mkdir(parents=True)
+            (root / "proc/driver/nvidia").mkdir(parents=True)
+            (root / "sys/kernel/security").mkdir(parents=True)
+            (root / "boot/efi/EFI/Microsoft/Boot").mkdir(parents=True)
+
+            (root / "etc/os-release").write_text('ID="arch"\nPRETTY_NAME="Arch Linux"\n', encoding="utf-8")
+            (root / "boot/efi/EFI/Microsoft/Boot/bootmgfw.efi").write_bytes(b"MZ")
+            (root / "etc/default/grub").write_text(
+                "GRUB_DEFAULT=saved\nGRUB_SAVEDEFAULT=true\nGRUB_TIMEOUT=5\nGRUB_DISABLE_OS_PROBER=false\n",
+                encoding="utf-8",
+            )
+            (root / "proc/driver/nvidia/params").write_text("PreserveVideoMemoryAllocations: 0\n", encoding="utf-8")
+            (root / "sys/kernel/security/lockdown").write_text("none [integrity] confidentiality\n", encoding="utf-8")
+            (root / "etc/fstab").write_text(SAMPLE_FSTAB, encoding="utf-8")
+
+            def fake_cmd(cmd: list[str]) -> tuple[int, str]:
+                if cmd == ["timedatectl", "status"]:
+                    return 0, "RTC in local TZ: yes\n"
+                if cmd[:2] == ["systemctl", "is-enabled"]:
+                    if cmd[2] == "nvidia-suspend.service":
+                        return 1, "disabled\n"
+                    return 0, "enabled\n"
+                return 1, ""
+
+            snap = SystemProbe(root_dir=root, home_dir=home, run_cmd=fake_cmd).collect()
+            self.assertTrue(snap.nvidia_driver_loaded)
+            self.assertIs(snap.nvidia_preserve_vram, False)
+            self.assertEqual(snap.nvidia_disabled_sleep_services, ("nvidia-suspend.service",))
+            self.assertEqual(snap.kernel_lockdown_mode, "integrity")
+            self.assertIs(snap.os_prober_installed, False)
+            self.assertEqual(snap.fstab_unsafe_ntfs, ("/mnt/Shared NTFS",))
+
+            findings = run_diagnostics(snap)
+            codes = {f.code for f in findings}
+            for expected in ("DB015", "DB016", "DB017", "DB018"):
+                self.assertIn(expected, codes, f"Expected {expected} in {codes}")
+
+            # Verify Arch pacman install suggestion in DB017
+            db017 = next(f for f in findings if f.code == "DB017")
+            self.assertIn("pacman -S --needed os-prober", db017.suggestion_en)
+
+    def test_v040_html_report_xss_escaping_and_bt_guide(self) -> None:
+        snap = DualBootSnapshot(
+            os_id="ubuntu",
+            os_name='Ubuntu <script>alert("xss")</script>',
+            has_windows_efi=True,
+            rtc_in_local_tz=False,
+            fstab_unsafe_ntfs=("/mnt/<img src=x onerror=alert(1)>",),
+        )
+        findings = run_diagnostics(snap)
+        doc_html = render_doctor_html(snap, findings, lang="zh")
+        self.assertIn("<!DOCTYPE html>", doc_html)
+        self.assertNotIn("<script>alert(", doc_html)
+        self.assertNotIn("<img src=x", doc_html)
+        self.assertIn("&lt;script&gt;", doc_html)
+        self.assertIn("DB001", doc_html)
+        self.assertIn("DB018", doc_html)
+
+        guide_zh = render_bluetooth_sync_guide(lang="zh")
+        self.assertIn("psexec -s -i regedit.exe", guide_zh)
+        self.assertIn("/var/lib/bluetooth/", guide_zh)
+        guide_en = render_bluetooth_sync_guide(lang="en")
+        self.assertIn("BTHPORT\\Parameters\\Keys", guide_en)
+
     def test_healthy_single_os_reports_db000(self) -> None:
         snap = DualBootSnapshot(
             os_id="cachyos",
@@ -143,6 +238,10 @@ class DualBootDocTests(unittest.TestCase):
             mem_sleep_active="deep",
             esp_mountpoint="/boot/efi",
             esp_free_mb=320.0,
+            nvidia_driver_loaded=True,
+            nvidia_preserve_vram=True,
+            nvidia_disabled_sleep_services=(),
+            kernel_lockdown_mode="none",
         )
         self.assertEqual(snap.pkg_manager, "pacman")
         findings = run_diagnostics(snap)
@@ -165,7 +264,7 @@ class DualBootDocTests(unittest.TestCase):
             raw = p.read_bytes()
             self.assertIn(b"\r\n", raw)
 
-    def test_cli_doctor_winreg_and_bundle_e2e(self) -> None:
+    def test_cli_doctor_html_bt_guide_and_bundle_e2e(self) -> None:
         buf = io.StringIO()
         with redirect_stdout(buf):
             rc = main(["doctor", "--json", "--lang", "en"])
@@ -175,6 +274,20 @@ class DualBootDocTests(unittest.TestCase):
         self.assertIn("findings", parsed)
 
         with tempfile.TemporaryDirectory() as tmp:
+            html_out = Path(tmp) / "report.html"
+            buf_html = io.StringIO()
+            with redirect_stdout(buf_html):
+                rc_h = main(["doctor", "--html", str(html_out), "--lang", "en"])
+            self.assertEqual(rc_h, 0)
+            self.assertTrue(html_out.is_file())
+            self.assertIn("<!DOCTYPE html>", html_out.read_text(encoding="utf-8"))
+
+            buf_bt = io.StringIO()
+            with redirect_stdout(buf_bt):
+                rc_bt = main(["bt-guide", "--lang", "zh"])
+            self.assertEqual(rc_bt, 0)
+            self.assertIn("LinkKey", buf_bt.getvalue())
+
             out_dir = Path(tmp) / "rescue"
             buf2 = io.StringIO()
             with redirect_stdout(buf2):
@@ -183,6 +296,7 @@ class DualBootDocTests(unittest.TestCase):
             self.assertTrue((out_dir / "fix-windows-dualboot.reg").is_file())
             self.assertTrue((out_dir / "undo-windows-dualboot.reg").is_file())
             self.assertTrue((out_dir / "dualboot-report.md").is_file())
+            self.assertTrue((out_dir / "dualboot-report.html").is_file())
 
     def test_v020_locked_boot_efi_permission_error_and_winps_and_grub_diff(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -2,6 +2,16 @@
 
 All notable changes to `dualbootdoc` will be documented in this file.
 
+## [0.4.0] - 2026-12-28
+
+### Added
+- **NVIDIA suspend/resume black-screen check (`DB015`)**: Inspects `/proc/driver/nvidia/params` (`PreserveVideoMemoryAllocations`) and `nvidia-suspend` / `nvidia-resume` / `nvidia-hibernate` systemd units to catch Wayland/X11 wake freezes before they happen.
+- **Windows 11 Secure Boot Kernel Lockdown check (`DB016`)**: Reads `/sys/kernel/security/lockdown` to explain why `systemctl hibernate` fails with `Operation not permitted` on Secure Boot dual-boot hosts.
+- **Missing `os-prober` package check (`DB017`)**: Catches Arch/CachyOS/minimal installs where `GRUB_DISABLE_OS_PROBER=false` is set but the `os-prober` binary is not installed.
+- **`/etc/fstab` Emergency Mode trap check (`DB018`)**: Flags NTFS entries in `/etc/fstab` missing `nofail`/`noauto` that drop Linux into Emergency Mode when Windows Fast Startup locks the drive or a secondary disk is detached.
+- **Self-contained offline HTML5 diagnostic report (`dualbootdoc doctor --html report.html` & `bundle`)**: Zero-dependency dark/light responsive dashboard with strict XSS escaping.
+- **Read-only Bluetooth LinkKey sync playbook (`dualbootdoc bt-guide`)**: Bilingual step-by-step guide covering both Classic Bluetooth (`LinkKey`) and BLE (`LTK`/`ERand`/`EDIV`).
+
 ## [0.3.0] - 2026-12-27
 
 ### Added

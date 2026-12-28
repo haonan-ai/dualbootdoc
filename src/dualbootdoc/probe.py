@@ -12,6 +12,11 @@ from pathlib import Path
 from dualbootdoc.models import DualBootSnapshot, GrubConfig, MountInfo, WakeupEntry
 
 CmdRunner = Callable[[list[str]], tuple[int, str]]
+NVIDIA_SLEEP_SERVICES = (
+    "nvidia-suspend.service",
+    "nvidia-resume.service",
+    "nvidia-hibernate.service",
+)
 
 
 def _safe_is_file(path: Path) -> bool:
@@ -132,6 +137,47 @@ def parse_systemd_boot_loader(text: str) -> str:
         if len(parts) >= 2 and parts[0].lower() == "timeout":
             return parts[1].strip()
     return ""
+
+
+def parse_nvidia_params(text: str) -> bool | None:
+    """Parse `/proc/driver/nvidia/params` for `PreserveVideoMemoryAllocations: 0|1`."""
+    for line in text.splitlines():
+        s = line.strip()
+        if s.lower().startswith("preservevideomemoryallocations:"):
+            val = s.split(":", 1)[1].strip()
+            if val == "1":
+                return True
+            if val == "0":
+                return False
+    return None
+
+
+def parse_kernel_lockdown(text: str) -> str:
+    """Parse `/sys/kernel/security/lockdown` (e.g. `none [integrity] confidentiality` -> `'integrity'`)."""
+    for tok in text.strip().split():
+        if tok.startswith("[") and tok.endswith("]"):
+            return tok[1:-1].strip().lower()
+    return ""
+
+
+def parse_fstab_unsafe_ntfs(text: str) -> tuple[str, ...]:
+    """Return `/etc/fstab` NTFS mountpoints that omit both `nofail` and `noauto` (boot-hang risk)."""
+    unsafe: list[str] = []
+    for line in text.splitlines():
+        s = line.strip()
+        if not s or s.startswith("#"):
+            continue
+        parts = s.split()
+        if len(parts) < 4:
+            continue
+        mnt = parts[1].replace("\\040", " ")
+        fstype = parts[2].lower()
+        if fstype not in {"ntfs", "ntfs3", "ntfs-3g"}:
+            continue
+        opts = {o.strip().lower() for o in parts[3].split(",") if o.strip()}
+        if "nofail" not in opts and "noauto" not in opts:
+            unsafe.append(mnt)
+    return tuple(unsafe)
 
 
 class SystemProbe:
@@ -321,6 +367,29 @@ class SystemProbe:
                 return True, parse_systemd_boot_loader(self._read_text(p))
         return False, ""
 
+    def _detect_nvidia_sleep(self) -> tuple[bool, bool | None, tuple[str, ...]]:
+        params_path = self._sys("/proc/driver/nvidia/params")
+        if not _safe_is_file(params_path):
+            return False, None, ()
+        preserve = parse_nvidia_params(self._read_text(params_path))
+        disabled: list[str] = []
+        for svc in NVIDIA_SLEEP_SERVICES:
+            rc, out = self.run_cmd(["systemctl", "is-enabled", svc])
+            state = out.strip().splitlines()[0].strip().lower() if out.strip() else ""
+            if rc != 0 or state not in {"enabled", "static", "indirect", "alias"}:
+                # Ignore returncode 127 when systemctl is absent (e.g. non-systemd/container)
+                if rc != 127:
+                    disabled.append(svc)
+        return True, preserve, tuple(disabled)
+
+    def _detect_os_prober(self) -> bool | None:
+        if self.root_dir != Path("/"):
+            for rel in ("/usr/bin/os-prober", "/usr/sbin/os-prober", "/sbin/os-prober"):
+                if _safe_is_file(self._sys(rel)):
+                    return True
+            return False
+        return bool(shutil.which("os-prober") or _safe_is_file(Path("/usr/bin/os-prober")))
+
     def collect(self) -> DualBootSnapshot:
         os_id, os_id_like, os_name = self._read_os_release()
         mounts = parse_proc_mounts(self._read_text(self._sys("/proc/mounts")))
@@ -338,6 +407,10 @@ class SystemProbe:
         fs_txt = self._read_text(self._sys("/proc/filesystems"))
         kernel_ntfs3 = "ntfs3" in fs_txt
         ntfs3g = bool(shutil.which("ntfs-3g")) if self.run_cmd is default_run_cmd else False
+        nv_loaded, nv_preserve, nv_disabled = self._detect_nvidia_sleep()
+        lockdown_mode = parse_kernel_lockdown(self._read_text(self._sys("/sys/kernel/security/lockdown")))
+        os_prober_installed = self._detect_os_prober() if grub.exists else None
+        fstab_unsafe = parse_fstab_unsafe_ntfs(self._read_text(self._sys("/etc/fstab")))
 
         return DualBootSnapshot(
             os_id=os_id,
@@ -362,5 +435,11 @@ class SystemProbe:
             bitlocker_devices=bitlocker_devices,
             has_systemd_boot=has_sd_boot,
             systemd_boot_timeout=sd_boot_timeout,
+            nvidia_driver_loaded=nv_loaded,
+            nvidia_preserve_vram=nv_preserve,
+            nvidia_disabled_sleep_services=nv_disabled,
+            kernel_lockdown_mode=lockdown_mode,
+            os_prober_installed=os_prober_installed,
+            fstab_unsafe_ntfs=fstab_unsafe,
             home_dir=self.home_dir,
         )
