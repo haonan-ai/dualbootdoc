@@ -81,6 +81,7 @@ class DualBootSnapshot:
     disk_swap_mb: float = 0.0
     efi_boot_order: tuple[str, ...] = ()
     efi_boot_entries: dict[str, str] = field(default_factory=dict)
+    logind_handle_lid_switch: str = ""  # e.g. "ignore", "suspend", "lock"
     home_dir: Path = field(default_factory=Path.home)
 
     @property
@@ -140,6 +141,7 @@ class DualBootSnapshot:
             "disk_swap_mb": self.disk_swap_mb,
             "efi_boot_order": list(self.efi_boot_order),
             "efi_boot_entries": dict(self.efi_boot_entries),
+            "logind_handle_lid_switch": self.logind_handle_lid_switch,
         }
 
 

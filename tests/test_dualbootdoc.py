@@ -428,6 +428,19 @@ class DualBootDocTests(unittest.TestCase):
         self.assertNotIn("DB019", clean_codes)
         self.assertNotIn("DB020", clean_codes)
 
+    def test_v060_db021_laptop_handle_lid_switch_ignore(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "root"
+            home = Path(td) / "home"
+            home.mkdir(parents=True)
+            (root / "sys/class/power_supply/BAT0").mkdir(parents=True)
+            (root / "etc/systemd/logind.conf.d").mkdir(parents=True)
+            (root / "etc/systemd/logind.conf").write_text("[Login]\nHandleLidSwitch=suspend\n", encoding="utf-8")
+            (root / "etc/systemd/logind.conf.d/99-lid.conf").write_text("[Login]\nHandleLidSwitch=ignore\n", encoding="utf-8")
+            snap = SystemProbe(root_dir=root, home_dir=home, run_cmd=lambda _c: (1, "")).collect()
+            self.assertEqual(snap.logind_handle_lid_switch, "ignore")
+            self.assertIn("DB021", {f.code for f in run_diagnostics(snap)})
+
 
 if __name__ == "__main__":
     unittest.main()

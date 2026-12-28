@@ -624,6 +624,32 @@ def run_diagnostics(snapshot: DualBootSnapshot) -> list[Finding]:
                     )
                 )
 
+    # DB021: Laptop `/etc/systemd/logind.conf` has `HandleLidSwitch=ignore` (laptop stays awake & overheats in backpack!)
+    if snapshot.is_laptop and snapshot.logind_handle_lid_switch in {"ignore", "lock"}:
+        findings.append(
+            Finding(
+                code="DB021",
+                severity="WARN",
+                title_en=f"Laptop `systemd-logind` sets `HandleLidSwitch={snapshot.logind_handle_lid_switch}` (will NOT sleep when lid closes)",
+                title_zh=f"笔记本 `systemd-logind` 配置了 `HandleLidSwitch={snapshot.logind_handle_lid_switch}`（合盖不会休眠，放包极易发烫掉电）",
+                detail_en=(
+                    "Closing the lid while `HandleLidSwitch=ignore` or `lock` leaves the CPU running at full power inside a closed bag, "
+                    "causing thermal shutdowns and rapid battery drain."
+                ),
+                detail_zh=(
+                    "配置为 `ignore` 或 `lock` 时，笔记本合盖后整机仍在全速运行，放进电脑包极易过热烫手甚至耗光电量。"
+                ),
+                suggestion_en=(
+                    "Set `HandleLidSwitch=suspend` (and optionally `HandleLidSwitchExternalPower=ignore` if you want docked clamshell mode) "
+                    "in `/etc/systemd/logind.conf`."
+                ),
+                suggestion_zh=(
+                    "建议在 `/etc/systemd/logind.conf` 将 `HandleLidSwitch` 改为 `suspend`（若仅插电外接显示器不休眠，请改设 `HandleLidSwitchExternalPower=ignore`）。"
+                ),
+                category="sleep",
+            )
+        )
+
     if not findings:
         findings.append(
             Finding(

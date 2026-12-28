@@ -2,6 +2,12 @@
 
 All notable changes to `dualbootdoc` will be documented in this file.
 
+## [0.6.0] - 2026-12-28
+
+### Added
+- **Laptop `systemd-logind` lid-switch overheat trap (`DB021`)**: Scans `/etc/systemd/logind.conf` and `/etc/systemd/logind.conf.d/*.conf` for `HandleLidSwitch=ignore`/`lock` on laptops so users avoid leaving their machine running hot inside a closed bag (recommending `HandleLidSwitch=suspend` + `HandleLidSwitchExternalPower=ignore` for docked mode).
+- **Strict-CSP offline HTML report hardening**: Adds `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:; connect-src 'none';` to `dualbootdoc doctor --html`.
+
 ## [0.5.0] - 2026-12-28
 
 ### Added

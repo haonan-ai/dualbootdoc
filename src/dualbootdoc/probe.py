@@ -466,6 +466,22 @@ class SystemProbe:
         has_resume_cmdline = parse_cmdline_has_resume(self._read_text(self._sys("/proc/cmdline")))
         ram_mb = parse_memtotal_mb(self._read_text(self._sys("/proc/meminfo")))
         disk_swap_mb = parse_disk_swap_mb(self._read_text(self._sys("/proc/swaps")))
+        lid_switch = ""
+        logind_paths: list[Path] = [self._sys("/etc/systemd/logind.conf")]
+        logind_d = self._sys("/etc/systemd/logind.conf.d")
+        if _safe_is_dir(logind_d):
+            try:
+                logind_paths.extend(sorted(logind_d.glob("*.conf")))
+            except OSError:
+                pass
+        for lp in logind_paths:
+            for ln in self._read_text(lp).splitlines():
+                s = ln.strip()
+                if not s or s.startswith(("#", ";")) or "=" not in s:
+                    continue
+                k, v = s.split("=", 1)
+                if k.strip() == "HandleLidSwitch" and v.strip():
+                    lid_switch = v.strip().lower()
 
         return DualBootSnapshot(
             os_id=os_id,
@@ -501,5 +517,6 @@ class SystemProbe:
             disk_swap_mb=disk_swap_mb,
             efi_boot_order=efi_boot_order,
             efi_boot_entries=efi_boot_entries,
+            logind_handle_lid_switch=lid_switch,
             home_dir=self.home_dir,
         )
