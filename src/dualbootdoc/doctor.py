@@ -1,4 +1,4 @@
-"""Structured 18-rule Windows + Linux dual-boot & laptop sleep diagnostic engine + HTML/Markdown renderers."""
+"""Structured 20-rule Windows + Linux dual-boot & laptop sleep diagnostic engine + HTML/Markdown renderers."""
 
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ def _os_prober_pkg_cmd(pkg_manager: str) -> str:
 
 
 def run_diagnostics(snapshot: DualBootSnapshot) -> list[Finding]:
-    """Evaluate all 18 dual-boot and laptop sleep/wake diagnostic rules."""
+    """Evaluate all 20 dual-boot and laptop sleep/wake diagnostic rules."""
     findings: list[Finding] = []
 
     # DB001: Windows + Linux 8-hour RTC clock drift
@@ -502,6 +502,127 @@ def run_diagnostics(snapshot: DualBootSnapshot) -> list[Finding]:
                 category="ntfs",
             )
         )
+
+    # DB019: Hibernation `resume=` / disk swap readiness mismatch
+    if snapshot.has_resume_cmdline and (
+        snapshot.disk_swap_mb <= 0.0
+        or (snapshot.ram_mb is not None and snapshot.ram_mb > 0 and snapshot.disk_swap_mb < snapshot.ram_mb * 0.9)
+    ):
+        ram_str = f"{snapshot.ram_mb:.0f} MiB" if snapshot.ram_mb is not None else "unknown"
+        findings.append(
+            Finding(
+                code="DB019",
+                severity="WARN",
+                title_en=(
+                    f"Kernel `resume=` is set, but disk swap ({snapshot.disk_swap_mb:.0f} MiB) is smaller than RAM ({ram_str})"
+                ),
+                title_zh=(
+                    f"内核已配置 `resume=` 休眠参数，但磁盘 Swap（{snapshot.disk_swap_mb:.0f} MiB）小于物理内存（{ram_str}）"
+                ),
+                detail_en=(
+                    "Hibernating (`systemctl hibernate`) to disk requires non-zram disk swap roughly matching RAM size; "
+                    "otherwise hibernation aborts mid-image or fails to resume cleanly."
+                ),
+                detail_zh=(
+                    "休眠到磁盘（`systemctl hibernate`）需要足够大的非 zram 磁盘交换分区/交换文件；当前磁盘 Swap 不足会导致休眠写入失败或唤醒丢状态。"
+                ),
+                suggestion_en=(
+                    "Resize your disk swap partition/swapfile to at least RAM size (zram does not persist across power-off) "
+                    "and update `resume=` / `resume_offset=` in your bootloader config."
+                ),
+                suggestion_zh=(
+                    "请将磁盘 Swap 扩容至不小于物理内存大小（zram 断电即失不能用于休眠），并同步更新引导参数中的 `resume=` / `resume_offset=`。"
+                ),
+                category="sleep",
+            )
+        )
+    elif (
+        snapshot.is_laptop
+        and snapshot.kernel_lockdown_mode not in {"integrity", "confidentiality"}
+        and (not snapshot.has_resume_cmdline or snapshot.disk_swap_mb <= 0.0)
+        and snapshot.ram_mb is not None
+    ):
+        findings.append(
+            Finding(
+                code="DB019",
+                severity="INFO",
+                title_en="Laptop is not configured for disk hibernation (missing `resume=` kernel param or non-zram disk swap)",
+                title_zh="笔记本尚未配置磁盘休眠（缺少 `resume=` 内核参数或无非 zram 磁盘 Swap）",
+                detail_en=(
+                    f"Detected `resume=`={snapshot.has_resume_cmdline}, disk swap={snapshot.disk_swap_mb:.0f} MiB "
+                    f"(RAM={snapshot.ram_mb:.0f} MiB). `systemctl hibernate` and low-battery hibernate will fail until both are configured."
+                ),
+                detail_zh=(
+                    f"当前 `resume=`={snapshot.has_resume_cmdline}、磁盘 Swap={snapshot.disk_swap_mb:.0f} MiB（内存={snapshot.ram_mb:.0f} MiB）。"
+                    "若希望低电量自动休眠到磁盘，需同时具备足够磁盘 Swap 与 `resume=` 内核参数。"
+                ),
+                suggestion_en=(
+                    "If you only use suspend-to-RAM (`deep`/`s2idle`), you can ignore this. To enable hibernate, create a disk swap "
+                    ">= RAM and pass `resume=UUID=...` (plus `resume_offset=` for swapfiles)."
+                ),
+                suggestion_zh=(
+                    "若日常只用内存待机可忽略；如需磁盘休眠，请创建 >= 内存大小的磁盘 Swap 并配置 `resume=UUID=...`。"
+                ),
+                category="sleep",
+            )
+        )
+
+    # DB020: UEFI BootOrder hijacked by Windows Boot Manager ahead of Linux bootloader
+    if snapshot.is_dual_boot and snapshot.efi_boot_order and snapshot.efi_boot_entries:
+        first_id = snapshot.efi_boot_order[0]
+        first_label = snapshot.efi_boot_entries.get(first_id, "")
+        linux_tokens = (
+            "ubuntu",
+            "debian",
+            "fedora",
+            "arch",
+            "cachyos",
+            "endeavouros",
+            "manjaro",
+            "opensuse",
+            "grub",
+            "linux boot manager",
+            "systemd-boot",
+            "pop!_os",
+            "refind",
+            "bazzite",
+            "nixos",
+            "gentoo",
+        )
+        if "windows boot manager" in first_label.lower():
+            linux_id = next(
+                (
+                    bid
+                    for bid in snapshot.efi_boot_order[1:]
+                    if any(tok in snapshot.efi_boot_entries.get(bid, "").lower() for tok in linux_tokens)
+                ),
+                None,
+            )
+            if linux_id:
+                linux_label = snapshot.efi_boot_entries[linux_id]
+                reordered = ",".join([linux_id, *[b for b in snapshot.efi_boot_order if b != linux_id]])
+                findings.append(
+                    Finding(
+                        code="DB020",
+                        severity="WARN",
+                        title_en=(
+                            f"UEFI BootOrder puts `{first_label}` ({first_id}) ahead of Linux `{linux_label}` ({linux_id})"
+                        ),
+                        title_zh=(
+                            f"UEFI 启动顺序被 `{first_label}`（{first_id}）排在了 Linux `{linux_label}`（{linux_id}）前面"
+                        ),
+                        detail_en=(
+                            "Windows Update routinely rewrites UEFI `BootOrder` so your machine boots straight into Windows "
+                            "and skips GRUB / systemd-boot unless you press F12 every time."
+                        ),
+                        detail_zh=(
+                            "Windows 系统更新常会静默改写主板 UEFI `BootOrder`，把 Windows 顶到第一位导致开机直接进 Windows、看不到 GRUB / systemd-boot 菜单。"
+                        ),
+                        suggestion_en=f"Restore Linux as first UEFI boot entry: `sudo efibootmgr -o {reordered}`",
+                        suggestion_zh=f"一条命令将 Linux 恢复为第一 UEFI 启动项：`sudo efibootmgr -o {reordered}`",
+                        category="grub",
+                    )
+                )
 
     if not findings:
         findings.append(

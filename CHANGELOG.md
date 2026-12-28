@@ -2,6 +2,12 @@
 
 All notable changes to `dualbootdoc` will be documented in this file.
 
+## [0.5.0] - 2026-12-28
+
+### Added
+- **Hibernation `resume=` & disk swap readiness check (`DB019`)**: Parses `/proc/cmdline`, `/proc/swaps` (excluding volatile `zram`), and `/proc/meminfo` to flag broken `resume=` setups where disk swap is smaller than RAM (`WARN`) and guide laptops missing disk hibernation config (`INFO`).
+- **UEFI `BootOrder` hijack detection (`DB020`)**: Parses `efibootmgr` output (read-only, no root required) to detect when Windows Update pushed `Windows Boot Manager` ahead of Ubuntu/Arch/Fedora/GRUB/`systemd-boot` and emits the exact `sudo efibootmgr -o ...` restore command.
+
 ## [0.4.0] - 2026-12-28
 
 ### Added

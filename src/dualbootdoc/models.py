@@ -76,6 +76,11 @@ class DualBootSnapshot:
     kernel_lockdown_mode: str = ""
     os_prober_installed: bool | None = None
     fstab_unsafe_ntfs: tuple[str, ...] = ()
+    has_resume_cmdline: bool = False
+    ram_mb: float | None = None
+    disk_swap_mb: float = 0.0
+    efi_boot_order: tuple[str, ...] = ()
+    efi_boot_entries: dict[str, str] = field(default_factory=dict)
     home_dir: Path = field(default_factory=Path.home)
 
     @property
@@ -130,12 +135,17 @@ class DualBootSnapshot:
             "kernel_lockdown_mode": self.kernel_lockdown_mode,
             "os_prober_installed": self.os_prober_installed,
             "fstab_unsafe_ntfs": list(self.fstab_unsafe_ntfs),
+            "has_resume_cmdline": self.has_resume_cmdline,
+            "ram_mb": self.ram_mb,
+            "disk_swap_mb": self.disk_swap_mb,
+            "efi_boot_order": list(self.efi_boot_order),
+            "efi_boot_entries": dict(self.efi_boot_entries),
         }
 
 
 @dataclass(frozen=True)
 class Finding:
-    code: str  # DB000..DB018
+    code: str  # DB000..DB020
     severity: str  # ERROR | WARN | INFO | OK
     title_en: str
     title_zh: str

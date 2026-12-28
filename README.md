@@ -33,7 +33,7 @@ Almost everyone who dual-boots **Windows + Linux** (or runs Linux on a modern la
 > Requires **Python 3.10+** (pre-installed on Ubuntu, Debian, Arch, CachyOS, Fedora, and openSUSE; zero pip dependencies).
 
 ```bash
-# 1. Run instant read-only 18-rule health check (touches nothing)
+# 1. Run instant read-only 20-rule health check (touches nothing)
 uvx --from git+https://github.com/haonan-ai/dualbootdoc dualbootdoc doctor
 
 # 2. Export offline HTML dashboard, GitHub/forum-ready Markdown, or JSON report
@@ -56,7 +56,7 @@ Or download the single-file `dualbootdoc.pyz` or `.deb` from [GitHub Releases](h
 
 ---
 
-## 18 Diagnostic Rules (`DB001`–`DB018`)
+## 20 Diagnostic Rules (`DB001`–`DB020`)
 
 | Code | Category | What it detects |
 | :--- | :---: | :--- |
@@ -78,6 +78,8 @@ Or download the single-file `dualbootdoc.pyz` or `.deb` from [GitHub Releases](h
 | `DB016` | Sleep | Secure Boot Kernel Lockdown (`integrity`/`confidentiality`) blocking `systemctl hibernate` |
 | `DB017` | GRUB | GRUB dual-boot active without the `os-prober` package installed |
 | `DB018` | NTFS | `/etc/fstab` hard-mounting an NTFS drive without `nofail` (Emergency Mode boot trap) |
+| `DB019` | Sleep | Hibernation `resume=` / non-zram disk swap smaller than RAM (or laptop missing disk hibernate setup) |
+| `DB020` | UEFI/GRUB | UEFI `BootOrder` hijacked by `Windows Boot Manager` ahead of Linux (`efibootmgr -o` exact fix) |
 
 ---
 

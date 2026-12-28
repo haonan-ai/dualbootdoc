@@ -180,6 +180,56 @@ def parse_fstab_unsafe_ntfs(text: str) -> tuple[str, ...]:
     return tuple(unsafe)
 
 
+def parse_cmdline_has_resume(text: str) -> bool:
+    """Return True if `/proc/cmdline` configures a hibernation `resume=` parameter."""
+    return any(tok.startswith("resume=") and len(tok) > len("resume=") for tok in text.split())
+
+
+def parse_memtotal_mb(text: str) -> float | None:
+    """Parse `MemTotal` in MiB from `/proc/meminfo`."""
+    for line in text.splitlines():
+        if line.startswith("MemTotal:"):
+            parts = line.split()
+            if len(parts) >= 2 and parts[1].isdigit():
+                return round(int(parts[1]) / 1024.0, 1)
+    return None
+
+
+def parse_disk_swap_mb(text: str) -> float:
+    """Sum non-zram disk swap size in MiB from `/proc/swaps`."""
+    total_kb = 0
+    for idx, line in enumerate(text.splitlines()):
+        if idx == 0:
+            continue
+        parts = line.split()
+        if len(parts) < 3:
+            continue
+        fname = parts[0].lower()
+        if "zram" in fname:
+            continue
+        if parts[2].isdigit():
+            total_kb += int(parts[2])
+    return round(total_kb / 1024.0, 1)
+
+
+def parse_efibootmgr(text: str) -> tuple[tuple[str, ...], dict[str, str]]:
+    """Parse `efibootmgr` BootOrder and BootXXXX labels (read-only)."""
+    order: tuple[str, ...] = ()
+    entries: dict[str, str] = {}
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("BootOrder:"):
+            raw = s.split(":", 1)[1].strip()
+            order = tuple(x.strip().upper() for x in raw.split(",") if x.strip())
+        elif s.startswith("Boot") and len(s) >= 9 and s[4:8].isalnum():
+            boot_id = s[4:8].upper()
+            rest = s[8:].lstrip("* ").strip()
+            label = rest.split("\t", 1)[0].strip()
+            if label:
+                entries[boot_id] = label
+    return order, entries
+
+
 class SystemProbe:
     """Read-only environment collector for dual-boot and laptop sleep diagnostics."""
 
@@ -222,7 +272,9 @@ class SystemProbe:
             data.get("PRETTY_NAME", data.get("NAME", "Unknown Linux")),
         )
 
-    def _detect_windows_presence(self, mounts: list[MountInfo]) -> tuple[bool, bool, list[str]]:
+    def _detect_windows_presence(
+        self, mounts: list[MountInfo], efi_entries: dict[str, str]
+    ) -> tuple[bool, bool, list[str]]:
         has_win_efi = any(
             _safe_is_file(self._sys(p))
             for p in (
@@ -231,10 +283,8 @@ class SystemProbe:
                 "/boot/EFI/Microsoft/Boot/bootmgfw.efi",
             )
         )
-        if not has_win_efi:
-            rc_efi, out_efi = self.run_cmd(["efibootmgr"])
-            if rc_efi == 0 and "windows boot manager" in out_efi.lower():
-                has_win_efi = True
+        if not has_win_efi and any("windows boot manager" in v.lower() for v in efi_entries.values()):
+            has_win_efi = True
         has_ntfs = any(m.is_ntfs for m in mounts)
         if not has_ntfs:
             rc, out = self.run_cmd(["lsblk", "-nr", "-o", "FSTYPE"])
@@ -394,7 +444,9 @@ class SystemProbe:
         os_id, os_id_like, os_name = self._read_os_release()
         mounts = parse_proc_mounts(self._read_text(self._sys("/proc/mounts")))
         ntfs_mounts = [m for m in mounts if m.is_ntfs]
-        has_win_efi, has_ntfs, hiberfils = self._detect_windows_presence(mounts)
+        rc_efi, out_efi = self.run_cmd(["efibootmgr"])
+        efi_boot_order, efi_boot_entries = parse_efibootmgr(out_efi) if rc_efi == 0 else ((), {})
+        has_win_efi, has_ntfs, hiberfils = self._detect_windows_presence(mounts, efi_boot_entries)
         bitlocker_devices = self._detect_bitlocker_devices()
         is_dual = has_win_efi or has_ntfs or bool(ntfs_mounts) or bool(bitlocker_devices)
         rtc_local = self._detect_rtc_local()
@@ -411,6 +463,9 @@ class SystemProbe:
         lockdown_mode = parse_kernel_lockdown(self._read_text(self._sys("/sys/kernel/security/lockdown")))
         os_prober_installed = self._detect_os_prober() if grub.exists else None
         fstab_unsafe = parse_fstab_unsafe_ntfs(self._read_text(self._sys("/etc/fstab")))
+        has_resume_cmdline = parse_cmdline_has_resume(self._read_text(self._sys("/proc/cmdline")))
+        ram_mb = parse_memtotal_mb(self._read_text(self._sys("/proc/meminfo")))
+        disk_swap_mb = parse_disk_swap_mb(self._read_text(self._sys("/proc/swaps")))
 
         return DualBootSnapshot(
             os_id=os_id,
@@ -441,5 +496,10 @@ class SystemProbe:
             kernel_lockdown_mode=lockdown_mode,
             os_prober_installed=os_prober_installed,
             fstab_unsafe_ntfs=fstab_unsafe,
+            has_resume_cmdline=has_resume_cmdline,
+            ram_mb=ram_mb,
+            disk_swap_mb=disk_swap_mb,
+            efi_boot_order=efi_boot_order,
+            efi_boot_entries=efi_boot_entries,
             home_dir=self.home_dir,
         )

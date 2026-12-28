@@ -5,7 +5,7 @@
 
 [English README](README.md) · [同系列 Linux 装机工具：`imedoc`（中文输入法）](https://github.com/haonan-ai/imedoc) · [`crispdesk`（高分屏缩放与中文字体）](https://github.com/haonan-ai/crispdesk)
 
-零第三方依赖 Python 3 命令行工具，一次只读排查 **Windows + Linux（Ubuntu / Debian / Arch / CachyOS / Fedora / openSUSE）双系统与笔记本休眠 18 大高频坑**：
+零第三方依赖 Python 3 命令行工具，一次只读排查 **Windows + Linux（Ubuntu / Debian / Arch / CachyOS / Fedora / openSUSE）双系统与笔记本休眠 20 大高频坑**：
 
 1. **双系统时间差 8 小时（`DB001`）**：检测 Windows 双系统与 `RTC in local TZ`，一键生成 Windows 注册表（`RealTimeIsUniversal=1`），不破坏 Linux UTC 规范；
 2. **NTFS 数据盘只读 / `fstab` 进急救模式 / BitLocker 加密卷（`DB002`/`DB003`/`DB012`/`DB013`/`DB018`）**：拒绝盲目 `ntfsfix` 毁数据，安全生成关闭 Windows 快速启动（`HiberbootEnabled=0`）的 `.reg` 与一键还原 `.reg`，识别 Windows 11 BitLocker 加密分区，并预警 `/etc/fstab` 挂载 NTFS 漏写 `nofail` 导致的开机卡死 Emergency Mode 惨案；

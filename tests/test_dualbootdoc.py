@@ -16,10 +16,14 @@ from dualbootdoc.models import DualBootSnapshot
 from dualbootdoc.probe import (
     SystemProbe,
     parse_acpi_wakeup,
+    parse_cmdline_has_resume,
+    parse_disk_swap_mb,
+    parse_efibootmgr,
     parse_fstab_unsafe_ntfs,
     parse_grub_defaults,
     parse_kernel_lockdown,
     parse_mem_sleep,
+    parse_memtotal_mb,
     parse_nvidia_params,
     parse_proc_mounts,
     parse_systemd_boot_loader,
@@ -359,6 +363,70 @@ class DualBootDocTests(unittest.TestCase):
             codes = {f.code for f in run_diagnostics(snap)}
             self.assertIn("DB013", codes)
             self.assertIn("DB014", codes)
+
+    def test_v050_hibernation_swap_and_efi_bootorder(self) -> None:
+        self.assertTrue(parse_cmdline_has_resume("BOOT_IMAGE=/vmlinuz root=UUID=abc resume=UUID=def quiet"))
+        self.assertFalse(parse_cmdline_has_resume("BOOT_IMAGE=/vmlinuz root=UUID=abc quiet"))
+        self.assertEqual(parse_memtotal_mb("MemTotal:       16384000 kB\n"), 16000.0)
+        swaps_txt = (
+            "Filename\t\t\t\tType\t\tSize\t\tUsed\t\tPriority\n"
+            "/dev/zram0                              partition\t8388608\t\t0\t\t100\n"
+            "/swapfile                               file\t\t2097152\t\t0\t\t-2\n"
+        )
+        self.assertEqual(parse_disk_swap_mb(swaps_txt), 2048.0)
+
+        efi_txt = (
+            "BootCurrent: 0000\n"
+            "BootOrder: 0004,0000,0005\n"
+            "Boot0000* Ubuntu\tHD(1,GPT,abc)/File(\\EFI\\ubuntu\\shimx64.efi)\n"
+            "Boot0004* Windows Boot Manager\tHD(1,GPT,abc)/File(\\EFI\\Microsoft\\Boot\\bootmgfw.efi)\n"
+            "Boot0005* UEFI:Network\tBBS(131)\n"
+        )
+        order, entries = parse_efibootmgr(efi_txt)
+        self.assertEqual(order, ("0004", "0000", "0005"))
+        self.assertEqual(entries["0000"], "Ubuntu")
+        self.assertEqual(entries["0004"], "Windows Boot Manager")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "root"
+            home = Path(tmp) / "home"
+            home.mkdir()
+            (root / "etc").mkdir(parents=True)
+            (root / "proc").mkdir(parents=True)
+            (root / "etc/os-release").write_text('ID="ubuntu"\nPRETTY_NAME="Ubuntu 24.04"\n', encoding="utf-8")
+            (root / "proc/cmdline").write_text("root=UUID=abc resume=UUID=def\n", encoding="utf-8")
+            (root / "proc/meminfo").write_text("MemTotal:       16384000 kB\n", encoding="utf-8")
+            (root / "proc/swaps").write_text(swaps_txt, encoding="utf-8")
+
+            def fake_cmd(cmd: list[str]) -> tuple[int, str]:
+                if cmd == ["efibootmgr"]:
+                    return 0, efi_txt
+                if cmd == ["timedatectl", "status"]:
+                    return 0, "RTC in local TZ: yes\n"
+                return 1, ""
+
+            snap = SystemProbe(root_dir=root, home_dir=home, run_cmd=fake_cmd).collect()
+            findings = run_diagnostics(snap)
+            by_code = {f.code: f for f in findings}
+            self.assertIn("DB019", by_code)
+            self.assertEqual(by_code["DB019"].severity, "WARN")
+            self.assertIn("DB020", by_code)
+            self.assertIn("efibootmgr -o 0000,0004,0005", by_code["DB020"].suggestion_en)
+
+        # Clean BootOrder (Ubuntu first) + healthy swap should NOT fire DB019 or DB020
+        healthy = DualBootSnapshot(
+            has_windows_efi=True,
+            rtc_in_local_tz=True,
+            is_laptop=True,
+            has_resume_cmdline=True,
+            ram_mb=16000.0,
+            disk_swap_mb=16384.0,
+            efi_boot_order=("0000", "0004"),
+            efi_boot_entries={"0000": "Ubuntu", "0004": "Windows Boot Manager"},
+        )
+        clean_codes = {f.code for f in run_diagnostics(healthy)}
+        self.assertNotIn("DB019", clean_codes)
+        self.assertNotIn("DB020", clean_codes)
 
 
 if __name__ == "__main__":
