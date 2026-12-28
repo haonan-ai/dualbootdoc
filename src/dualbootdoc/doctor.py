@@ -741,6 +741,7 @@ def render_doctor_html(snapshot: DualBootSnapshot, findings: list[Finding], *, l
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; connect-src 'none';">
 <title>{e(title_txt)}</title>
 <style>
   :root {{
