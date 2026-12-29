@@ -2,6 +2,12 @@
 
 All notable changes to `dualbootdoc` will be documented in this file.
 
+## [0.7.0] - 2026-12-29
+
+### Added
+- **Stale `/etc/initramfs-tools/conf.d/resume` UUID detector (`DB022`)**: Cross-checks `RESUME=UUID=...` against `/dev/disk/by-uuid/` to catch orphaned swap UUIDs after partition resizing that cause 30–90s `Gave up waiting for suspend/resume device` Ubuntu/Debian boot hangs.
+- **Missing `/etc/fstab` `UUID=` Emergency Mode detector (`DB023`)**: Cross-checks hard-mounted `UUID=...` lines in `/etc/fstab` (without `nofail`/`noauto`) against `/dev/disk/by-uuid/` to catch deleted/reformatted partitions before reboot drops into Emergency Mode.
+
 ## [0.6.0] - 2026-12-28
 
 ### Added

@@ -441,6 +441,28 @@ class DualBootDocTests(unittest.TestCase):
             self.assertEqual(snap.logind_handle_lid_switch, "ignore")
             self.assertIn("DB021", {f.code for f in run_diagnostics(snap)})
 
+    def test_v070_db022_stale_resume_and_db023_missing_fstab_uuid(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "root"
+            home = Path(td) / "home"
+            home.mkdir(parents=True)
+            (root / "dev/disk/by-uuid").mkdir(parents=True)
+            (root / "dev/disk/by-uuid/1111-2222").write_text("", encoding="utf-8")
+            (root / "etc/initramfs-tools/conf.d").mkdir(parents=True)
+            (root / "etc/initramfs-tools/conf.d/resume").write_text("RESUME=UUID=dead-beef-9999\n", encoding="utf-8")
+            (root / "etc/fstab").write_text(
+                "UUID=1111-2222 / ext4 errors=remount-ro 0 1\n"
+                "UUID=gone-part-7777 /mnt/win ntfs3 defaults 0 0\n"
+                "UUID=opt-gone-8888 /mnt/usb exfat defaults,nofail 0 0\n",
+                encoding="utf-8",
+            )
+            snap = SystemProbe(root_dir=root, home_dir=home, run_cmd=lambda _c: (1, "")).collect()
+            self.assertEqual(snap.stale_initramfs_resume_uuid, "dead-beef-9999")
+            self.assertEqual(snap.fstab_missing_uuids, ("gone-part-7777 (/mnt/win)",))
+            codes = {f.code for f in run_diagnostics(snap)}
+            self.assertIn("DB022", codes)
+            self.assertIn("DB023", codes)
+
 
 if __name__ == "__main__":
     unittest.main()

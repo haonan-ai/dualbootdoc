@@ -483,6 +483,43 @@ class SystemProbe:
                 if k.strip() == "HandleLidSwitch" and v.strip():
                     lid_switch = v.strip().lower()
 
+        stale_resume_uuid = ""
+        missing_fstab_uuids: list[str] = []
+        by_uuid_dir = self._sys("/dev/disk/by-uuid")
+        known_uuids: set[str] = set()
+        if _safe_is_dir(by_uuid_dir):
+            try:
+                known_uuids = {p.name.lower() for p in by_uuid_dir.iterdir()}
+            except OSError:
+                known_uuids = set()
+        if known_uuids:
+            resume_conf = self._read_text(self._sys("/etc/initramfs-tools/conf.d/resume"))
+            for ln in resume_conf.splitlines():
+                s = ln.strip()
+                if not s or s.startswith("#"):
+                    continue
+                m_res = re.match(r"^RESUME\s*=\s*['\"]?UUID=([^'\"\s#]+)['\"]?", s, flags=re.IGNORECASE)
+                if m_res:
+                    u = m_res.group(1).strip()
+                    if u.lower() not in known_uuids:
+                        stale_resume_uuid = u
+                        break
+            for ln in self._read_text(self._sys("/etc/fstab")).splitlines():
+                s = ln.strip()
+                if not s or s.startswith("#"):
+                    continue
+                parts = s.split()
+                if len(parts) < 4:
+                    continue
+                dev_spec, mp, _fstype, opts_str = parts[0], parts[1], parts[2], parts[3]
+                opts = {o.strip().lower() for o in opts_str.split(",")}
+                if "nofail" in opts or "noauto" in opts:
+                    continue
+                if dev_spec.upper().startswith("UUID="):
+                    u = dev_spec.split("=", 1)[1].strip().strip('"').strip("'")
+                    if u and u.lower() not in known_uuids:
+                        missing_fstab_uuids.append(f"{u} ({mp})")
+
         return DualBootSnapshot(
             os_id=os_id,
             os_id_like=os_id_like,
@@ -518,5 +555,7 @@ class SystemProbe:
             efi_boot_order=efi_boot_order,
             efi_boot_entries=efi_boot_entries,
             logind_handle_lid_switch=lid_switch,
+            stale_initramfs_resume_uuid=stale_resume_uuid,
+            fstab_missing_uuids=tuple(missing_fstab_uuids),
             home_dir=self.home_dir,
         )

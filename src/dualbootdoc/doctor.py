@@ -650,6 +650,58 @@ def run_diagnostics(snapshot: DualBootSnapshot) -> list[Finding]:
             )
         )
 
+    # DB022: Stale `/etc/initramfs-tools/conf.d/resume` UUID missing from `/dev/disk/by-uuid` (30-90s Ubuntu/Debian boot hang!)
+    if snapshot.stale_initramfs_resume_uuid:
+        findings.append(
+            Finding(
+                code="DB022",
+                severity="WARN",
+                title_en=(
+                    f"Stale `/etc/initramfs-tools/conf.d/resume` UUID `{snapshot.stale_initramfs_resume_uuid}` not found on disk (causes 30–90s boot hang)"
+                ),
+                title_zh=(
+                    f"`/etc/initramfs-tools/conf.d/resume` 指向不存在的旧分区 UUID `{snapshot.stale_initramfs_resume_uuid}`（会导致开机黑屏卡顿 30–90 秒）"
+                ),
+                detail_en=(
+                    "Resizing Windows/Linux partitions or recreating swap changes its UUID. An orphaned `RESUME=UUID=...` entry "
+                    "makes initramfs stall at `Gave up waiting for suspend/resume device` on every single boot."
+                ),
+                detail_zh=(
+                    "在双系统下调整分区或重建 Swap 后 UUID 会变化，残留的 `RESUME=UUID=...` 会让 Ubuntu/Debian 每次开机都卡在 `Gave up waiting for suspend/resume device` 长达半分钟以上。"
+                ),
+                suggestion_en=(
+                    "Update `/etc/initramfs-tools/conf.d/resume` to your current swap UUID (or `RESUME=none` if not hibernating) "
+                    "and run `sudo update-initramfs -u`."
+                ),
+                suggestion_zh=(
+                    "请将 `/etc/initramfs-tools/conf.d/resume` 更新为当前 Swap UUID（如不用磁盘休眠可写 `RESUME=none`），然后运行 `sudo update-initramfs -u`。"
+                ),
+                category="sleep",
+            )
+        )
+
+    # DB023: `/etc/fstab` hard-mounts a missing `UUID=...` without `nofail`/`noauto` (90s boot hang -> Emergency Mode!)
+    if snapshot.fstab_missing_uuids:
+        listed = ", ".join(snapshot.fstab_missing_uuids[:4])
+        findings.append(
+            Finding(
+                code="DB023",
+                severity="ERROR",
+                title_en=f"`/etc/fstab` references missing `UUID=` device(s) without `nofail`: {listed}",
+                title_zh=f"`/etc/fstab` 中有缺失的 `UUID=` 分区且未加 `nofail`（重启将卡 90 秒掉进 Emergency Mode）：{listed}",
+                detail_en=(
+                    "After reformatting or deleting a shared partition from Windows Disk Management, stale `UUID=` lines in "
+                    "`/etc/fstab` without `nofail` or `noauto` block systemd boot for 90 seconds and drop into Emergency Mode."
+                ),
+                detail_zh=(
+                    "在 Windows 磁盘管理中格式化或删除共享分区后，Linux `/etc/fstab` 中残留的旧 `UUID=` 行若无 `nofail`，重启时会卡满 90 秒并掉入急救命令行。"
+                ),
+                suggestion_en="Comment out or update the stale `UUID=` line in `/etc/fstab` (or add `nofail`) and verify with `sudo mount -a` before rebooting.",
+                suggestion_zh="请注释或更新 `/etc/fstab` 中的旧 `UUID=` 行（或加上 `nofail`），重启前用 `sudo mount -a` 校验无报错。",
+                category="ntfs",
+            )
+        )
+
     if not findings:
         findings.append(
             Finding(

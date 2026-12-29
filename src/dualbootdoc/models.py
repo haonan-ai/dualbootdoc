@@ -82,6 +82,8 @@ class DualBootSnapshot:
     efi_boot_order: tuple[str, ...] = ()
     efi_boot_entries: dict[str, str] = field(default_factory=dict)
     logind_handle_lid_switch: str = ""  # e.g. "ignore", "suspend", "lock"
+    stale_initramfs_resume_uuid: str = ""
+    fstab_missing_uuids: tuple[str, ...] = ()
     home_dir: Path = field(default_factory=Path.home)
 
     @property
@@ -142,6 +144,8 @@ class DualBootSnapshot:
             "efi_boot_order": list(self.efi_boot_order),
             "efi_boot_entries": dict(self.efi_boot_entries),
             "logind_handle_lid_switch": self.logind_handle_lid_switch,
+            "stale_initramfs_resume_uuid": self.stale_initramfs_resume_uuid,
+            "fstab_missing_uuids": list(self.fstab_missing_uuids),
         }
 
 
