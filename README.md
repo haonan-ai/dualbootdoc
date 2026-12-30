@@ -33,20 +33,20 @@ Almost everyone who dual-boots **Windows + Linux** (or runs Linux on a modern la
 > Requires **Python 3.10+** (pre-installed on Ubuntu, Debian, Arch, CachyOS, Fedora, and openSUSE; zero pip dependencies).
 
 ```bash
-# 1. Run instant read-only 20-rule health check (touches nothing)
-uvx --from git+https://github.com/haonan-ai/dualbootdoc dualbootdoc doctor
+# 1. Run instant read-only 25-rule health check (touches nothing)
+uvx dualbootdoc doctor
 
 # 2. Export offline HTML dashboard, GitHub/forum-ready Markdown, or JSON report
-uvx --from git+https://github.com/haonan-ai/dualbootdoc dualbootdoc doctor --html ./dualboot-report.html
-uvx --from git+https://github.com/haonan-ai/dualbootdoc dualbootdoc doctor --markdown
+uvx dualbootdoc doctor --html ./dualboot-report.html
+uvx dualbootdoc doctor --markdown
 
 # 3. Generate safe Windows fix + undo .reg bundle + HTML/Markdown reports
-uvx --from git+https://github.com/haonan-ai/dualbootdoc dualbootdoc bundle --out-dir ./dualboot-fix
+uvx dualbootdoc bundle --out-dir ./dualboot-fix
 
 # 4. Read-only GRUB diff preview, Windows PowerShell snippet, or Bluetooth LinkKey sync playbook
-uvx --from git+https://github.com/haonan-ai/dualbootdoc dualbootdoc grub-diff
-uvx --from git+https://github.com/haonan-ai/dualbootdoc dualbootdoc winps
-uvx --from git+https://github.com/haonan-ai/dualbootdoc dualbootdoc bt-guide
+uvx dualbootdoc grub-diff
+uvx dualbootdoc winps
+uvx dualbootdoc bt-guide
 
 # Or zero-pip user-local install (~/.local/bin/dualbootdoc):
 curl -fsSL https://raw.githubusercontent.com/haonan-ai/dualbootdoc/main/install.sh | bash
@@ -56,7 +56,7 @@ Or download the single-file `dualbootdoc.pyz` or `.deb` from [GitHub Releases](h
 
 ---
 
-## 20 Diagnostic Rules (`DB001`–`DB020`)
+## 25 Read-Only Diagnostic Rules (`DB001`–`DB025`)
 
 | Code | Category | What it detects |
 | :--- | :---: | :--- |
@@ -80,13 +80,18 @@ Or download the single-file `dualbootdoc.pyz` or `.deb` from [GitHub Releases](h
 | `DB018` | NTFS | `/etc/fstab` hard-mounting an NTFS drive without `nofail` (Emergency Mode boot trap) |
 | `DB019` | Sleep | Hibernation `resume=` / non-zram disk swap smaller than RAM (or laptop missing disk hibernate setup) |
 | `DB020` | UEFI/GRUB | UEFI `BootOrder` hijacked by `Windows Boot Manager` ahead of Linux (`efibootmgr -o` exact fix) |
+| `DB021` | Sleep | Laptop `systemd-logind` sets `HandleLidSwitch=ignore` (will not sleep when lid closes) |
+| `DB022` | Boot | Stale `/etc/initramfs-tools/conf.d/resume` UUID not found on disk (30–90s boot hang) |
+| `DB023` | Boot | `/etc/fstab` references missing `UUID=` device(s) without `nofail` (Emergency Mode trap) |
+| `DB024` | Sleep | Kernel boot parameter explicitly forces `mem_sleep_default=s2idle` despite S3 `deep` support |
+| `DB025` | Clock | NTP time synchronization inactive (`timedatectl`: `NTP service: inactive`) on a dual-boot host |
 
 ---
 
 ## Companion Linux Desktop Day-1 Tools
 
-- **[`imedoc`](https://github.com/haonan-ai/imedoc)** — Linux CJK IME doctor, one-command Fcitx5/IBus + Rime setup, 28-app compatibility fixer, and SHA-256 rollback.
-- **[`crispdesk`](https://github.com/haonan-ai/crispdesk)** — Linux HiDPI fractional scaling & CJK font rendering doctor (20 rules), offline sharpness check card, and SHA-256 rollback.
+- **[`imedoc`](https://github.com/haonan-ai/imedoc)** — Linux CJK IME doctor (27 rules), composable Fcitx5/IBus + Rime setup & local Web UI (`imedoc ui`), 34-app compatibility fixer, and SHA-256 rollback.
+- **[`crispdesk`](https://github.com/haonan-ai/crispdesk)** — Linux HiDPI fractional scaling & CJK font rendering doctor (28 rules / 28 apps), offline `calc` scaling planner, sharpness check card, and SHA-256 rollback.
 
 ## License
 
