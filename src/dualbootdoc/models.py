@@ -84,6 +84,8 @@ class DualBootSnapshot:
     logind_handle_lid_switch: str = ""  # e.g. "ignore", "suspend", "lock"
     stale_initramfs_resume_uuid: str = ""
     fstab_missing_uuids: tuple[str, ...] = ()
+    cmdline_mem_sleep_default: str = ""
+    ntp_service_active: bool | None = None
     home_dir: Path = field(default_factory=Path.home)
 
     @property
@@ -118,6 +120,8 @@ class DualBootSnapshot:
             "ntfs_mounts": [asdict(m) for m in self.ntfs_mounts],
             "hiberfil_paths": list(self.hiberfil_paths),
             "rtc_in_local_tz": self.rtc_in_local_tz,
+            "ntp_service_active": self.ntp_service_active,
+            "cmdline_mem_sleep_default": self.cmdline_mem_sleep_default,
             "grub": asdict(self.grub),
             "bluetooth_paired_count": self.bluetooth_paired_count,
             "is_laptop": self.is_laptop,

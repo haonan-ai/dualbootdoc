@@ -303,20 +303,32 @@ class SystemProbe:
                     break
         return has_win_efi, has_ntfs, hiberfils
 
-    def _detect_rtc_local(self) -> bool | None:
+    def _detect_rtc_and_ntp(self) -> tuple[bool | None, bool | None]:
         rc, out = self.run_cmd(["timedatectl", "status"])
+        rtc_local: bool | None = None
+        ntp_active: bool | None = None
         if rc == 0 and out.strip():
-            parsed = parse_timedatectl_local_rtc(out)
-            if parsed is not None:
-                return parsed
-        adj = self._read_text(self._sys("/etc/adjtime"))
-        lines = [ln.strip().upper() for ln in adj.splitlines() if ln.strip()]
-        if len(lines) >= 3:
-            if lines[2] == "LOCAL":
-                return True
-            if lines[2] == "UTC":
-                return False
-        return None
+            rtc_local = parse_timedatectl_local_rtc(out)
+            for ln in out.splitlines():
+                low = ln.strip().lower()
+                if low.startswith("ntp service:"):
+                    val = low.split(":", 1)[1].strip()
+                    if val == "active":
+                        ntp_active = True
+                    elif val in {"inactive", "n/a", "no"}:
+                        ntp_active = False
+        if rtc_local is None:
+            adj = self._read_text(self._sys("/etc/adjtime"))
+            lines = [ln.strip().upper() for ln in adj.splitlines() if ln.strip()]
+            if len(lines) >= 3:
+                if lines[2] == "LOCAL":
+                    rtc_local = True
+                elif lines[2] == "UTC":
+                    rtc_local = False
+        return rtc_local, ntp_active
+
+    def _detect_rtc_local(self) -> bool | None:
+        return self._detect_rtc_and_ntp()[0]
 
     def _detect_grub(self) -> GrubConfig:
         p = self._sys("/etc/default/grub")
@@ -463,7 +475,11 @@ class SystemProbe:
         lockdown_mode = parse_kernel_lockdown(self._read_text(self._sys("/sys/kernel/security/lockdown")))
         os_prober_installed = self._detect_os_prober() if grub.exists else None
         fstab_unsafe = parse_fstab_unsafe_ntfs(self._read_text(self._sys("/etc/fstab")))
-        has_resume_cmdline = parse_cmdline_has_resume(self._read_text(self._sys("/proc/cmdline")))
+        cmdline_txt = self._read_text(self._sys("/proc/cmdline"))
+        has_resume_cmdline = parse_cmdline_has_resume(cmdline_txt)
+        m_sleep_param = re.search(r"\bmem_sleep_default=([A-Za-z0-9_-]+)", cmdline_txt)
+        cmdline_mem_sleep = m_sleep_param.group(1).lower() if m_sleep_param else ""
+        _, ntp_active = self._detect_rtc_and_ntp()
         ram_mb = parse_memtotal_mb(self._read_text(self._sys("/proc/meminfo")))
         disk_swap_mb = parse_disk_swap_mb(self._read_text(self._sys("/proc/swaps")))
         lid_switch = ""
@@ -557,5 +573,7 @@ class SystemProbe:
             logind_handle_lid_switch=lid_switch,
             stale_initramfs_resume_uuid=stale_resume_uuid,
             fstab_missing_uuids=tuple(missing_fstab_uuids),
+            cmdline_mem_sleep_default=cmdline_mem_sleep,
+            ntp_service_active=ntp_active,
             home_dir=self.home_dir,
         )

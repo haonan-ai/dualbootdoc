@@ -702,6 +702,52 @@ def run_diagnostics(snapshot: DualBootSnapshot) -> list[Finding]:
             )
         )
 
+    # DB024: Kernel cmdline explicitly pins `mem_sleep_default=s2idle` while hardware supports `deep` (S3)
+    if (
+        snapshot.is_laptop
+        and snapshot.cmdline_mem_sleep_default == "s2idle"
+        and "deep" in snapshot.mem_sleep_modes
+    ):
+        findings.append(
+            Finding(
+                code="DB024",
+                severity="WARN",
+                title_en="Kernel boot parameter explicitly forces `mem_sleep_default=s2idle` despite S3 `deep` support",
+                title_zh="内核启动参数显式写死了 `mem_sleep_default=s2idle`，强制屏蔽了硬件支持的 S3 `deep` 深度睡眠",
+                detail_en=(
+                    "`/proc/cmdline` contains `mem_sleep_default=s2idle` while `/sys/power/mem_sleep` lists `deep`. "
+                    "This keeps the laptop on Modern Standby (`s2idle`), increasing backpack heat and overnight battery drain."
+                ),
+                detail_zh=(
+                    "`/proc/cmdline` 中存在 `mem_sleep_default=s2idle`，而硬件实际支持真正的 S3 `deep` 睡眠，导致合盖待机耗电发热居高不下。"
+                ),
+                suggestion_en="Remove `mem_sleep_default=s2idle` (or replace with `mem_sleep_default=deep`) in `/etc/default/grub` and rebuild GRUB config.",
+                suggestion_zh="在 `/etc/default/grub` 中移除 `mem_sleep_default=s2idle`（或改为 `mem_sleep_default=deep`）并重新生成 GRUB 配置。",
+                category="sleep",
+            )
+        )
+
+    # DB025: NTP network time sync is inactive on a dual-boot host (clock drifts across reboots)
+    if snapshot.is_dual_boot and snapshot.ntp_service_active is False:
+        findings.append(
+            Finding(
+                code="DB025",
+                severity="WARN",
+                title_en="NTP time synchronization is inactive (`timedatectl`: `NTP service: inactive`) on a dual-boot host",
+                title_zh="双系统主机未启用 NTP 自动网络校时（`timedatectl` 显示 `NTP service: inactive`）",
+                detail_en=(
+                    "Without active NTP sync (`systemd-timesyncd` or `chronyd`), hardware RTC drift after switching between Windows and Linux "
+                    "is never corrected automatically and can break TLS certificates or Git/JWT timestamps."
+                ),
+                detail_zh=(
+                    "未开启 NTP 自动校时时，Windows 与 Linux 交替开关机产生的硬件时钟漂移不会自动纠偏，时间偏差过大还会导致 HTTPS/TLS 证书校验失败。"
+                ),
+                suggestion_en="Enable automatic NTP sync: `sudo timedatectl set-ntp true`.",
+                suggestion_zh="开启系统自动网络校时：`sudo timedatectl set-ntp true`。",
+                category="clock",
+            )
+        )
+
     if not findings:
         findings.append(
             Finding(

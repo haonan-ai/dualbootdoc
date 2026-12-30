@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dualbootdoc"
-version = "0.7.0"
-description = "Zero-dependency Windows + Linux dual-boot & laptop sleep/wake health doctor (23 read-only rules: 8h RTC drift, NTFS Fast Startup/fstab/BitLocker, GRUB/systemd-boot/UEFI BootOrder, NVIDIA suspend, Secure Boot lockdown, hibernate swap, logind HandleLidSwitch, stale initramfs resume & fstab UUIDs, Bluetooth re-pair, s2idle/ACPI wakeup) + strict-CSP offline HTML report & safe Windows .reg/PowerShell fix generator."
+version = "0.8.0"
+description = "Zero-dependency Windows + Linux dual-boot & laptop sleep/wake health doctor (25 read-only rules: 8h RTC/NTP drift, NTFS Fast Startup/fstab/BitLocker, GRUB/systemd-boot/UEFI BootOrder, NVIDIA suspend, Secure Boot lockdown, hibernate swap, logind HandleLidSwitch, stale initramfs resume & fstab UUIDs, Bluetooth re-pair, s2idle/mem_sleep_default/ACPI wakeup) + strict-CSP offline HTML report & safe Windows .reg/PowerShell fix generator."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]

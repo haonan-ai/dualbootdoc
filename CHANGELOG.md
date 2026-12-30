@@ -2,6 +2,12 @@
 
 All notable changes to `dualbootdoc` will be documented in this file.
 
+## [0.8.0] - 2026-12-30
+
+### Added
+- **Explicit `mem_sleep_default=s2idle` kernel cmdline detector (`DB024`)**: Flags laptops whose `/proc/cmdline` explicitly pins `mem_sleep_default=s2idle` even though `/sys/power/mem_sleep` supports hardware S3 `deep` sleep.
+- **Inactive NTP clock-sync detector (`DB025`)**: Parses `timedatectl status` for `NTP service: inactive` on dual-boot machines so RTC drift between Windows and Linux gets corrected automatically (`sudo timedatectl set-ntp true`).
+
 ## [0.7.0] - 2026-12-29
 
 ### Added
