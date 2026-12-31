@@ -90,7 +90,7 @@ Or download the single-file `dualbootdoc.pyz` or `.deb` from [GitHub Releases](h
 
 ## Companion Linux Desktop Day-1 Tools
 
-- **[`imedoc`](https://github.com/haonan-ai/imedoc)** — Linux CJK IME doctor (27 rules), composable Fcitx5/IBus + Rime setup & local Web UI (`imedoc ui`), 34-app compatibility fixer, and SHA-256 rollback.
+- **[`imedoc`](https://github.com/haonan-ai/imedoc)** — Linux CJK IME doctor (29 rules), composable Fcitx5/IBus + Rime setup & local Web UI (`imedoc ui`), 34-app compatibility fixer, and SHA-256 rollback.
 - **[`crispdesk`](https://github.com/haonan-ai/crispdesk)** — Linux HiDPI fractional scaling & CJK font rendering doctor (28 rules / 28 apps), offline `calc` scaling planner, sharpness check card, and SHA-256 rollback.
 
 ## License
