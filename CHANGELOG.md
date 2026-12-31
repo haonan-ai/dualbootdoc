@@ -2,6 +2,12 @@
 
 All notable changes to `dualbootdoc` will be documented in this file.
 
+## [0.9.0] - 2026-12-31
+
+### Added
+- **Forgotten `nomodeset` / `acpi=off` boot flag detector (`DB026`)**: Flags install-time recovery workarounds left active in `/proc/cmdline` that silently lock Linux into software rendering and break brightness/suspend.
+- **`/etc/systemd/sleep.conf` disabled sleep/hibernate check (`DB027`)**: Inspects `/etc/systemd/sleep.conf` and `sleep.conf.d/*.conf` on laptops for `AllowSuspend=no` / `AllowHibernation=no` / `AllowSuspendThenHibernate=no`.
+
 ## [0.8.0] - 2026-12-30
 
 ### Added

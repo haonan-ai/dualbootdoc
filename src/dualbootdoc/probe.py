@@ -479,6 +479,30 @@ class SystemProbe:
         has_resume_cmdline = parse_cmdline_has_resume(cmdline_txt)
         m_sleep_param = re.search(r"\bmem_sleep_default=([A-Za-z0-9_-]+)", cmdline_txt)
         cmdline_mem_sleep = m_sleep_param.group(1).lower() if m_sleep_param else ""
+        cmdline_tokens = set(cmdline_txt.split())
+        recovery_flags = tuple(
+            tok for tok in ("nomodeset", "acpi=off", "noapic", "nolapic") if tok in cmdline_tokens
+        )
+        sleep_disabled: list[str] = []
+        sleep_paths: list[Path] = [self._sys("/etc/systemd/sleep.conf")]
+        sleep_d = self._sys("/etc/systemd/sleep.conf.d")
+        if _safe_is_dir(sleep_d):
+            try:
+                sleep_paths.extend(sorted(sleep_d.glob("*.conf")))
+            except OSError:
+                pass
+        sleep_kv: dict[str, str] = {}
+        for sp in sleep_paths:
+            for ln in self._read_text(sp).splitlines():
+                s = ln.strip()
+                if not s or s.startswith(("#", ";")) or "=" not in s:
+                    continue
+                k, v = s.split("=", 1)
+                if k.strip() in {"AllowSuspend", "AllowHibernation", "AllowSuspendThenHibernate"}:
+                    sleep_kv[k.strip()] = v.strip().lower()
+        for k, v in sleep_kv.items():
+            if v in {"no", "false", "0"}:
+                sleep_disabled.append(f"{k}={v}")
         _, ntp_active = self._detect_rtc_and_ntp()
         ram_mb = parse_memtotal_mb(self._read_text(self._sys("/proc/meminfo")))
         disk_swap_mb = parse_disk_swap_mb(self._read_text(self._sys("/proc/swaps")))
@@ -575,5 +599,7 @@ class SystemProbe:
             fstab_missing_uuids=tuple(missing_fstab_uuids),
             cmdline_mem_sleep_default=cmdline_mem_sleep,
             ntp_service_active=ntp_active,
+            cmdline_recovery_flags=recovery_flags,
+            sleep_conf_disabled_modes=tuple(sorted(sleep_disabled)),
             home_dir=self.home_dir,
         )

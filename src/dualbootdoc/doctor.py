@@ -748,6 +748,51 @@ def run_diagnostics(snapshot: DualBootSnapshot) -> list[Finding]:
             )
         )
 
+    # DB026: Permanent `nomodeset` / `acpi=off` install workaround left in kernel cmdline
+    if snapshot.cmdline_recovery_flags:
+        flags = ", ".join(snapshot.cmdline_recovery_flags)
+        findings.append(
+            Finding(
+                code="DB026",
+                severity="WARN",
+                title_en=f"Recovery kernel boot flag(s) left active in `/proc/cmdline` ({flags})",
+                title_zh=f"内核启动参数残留了装机排错选项（{flags}）",
+                detail_en=(
+                    "Leaving `nomodeset` or `acpi=off` enabled after installing Linux disables GPU kernel mode setting "
+                    "(forcing slow software rendering, locking display resolution, and breaking laptop suspend/brightness controls)."
+                ),
+                detail_zh=(
+                    "装完双系统后若忘记删除 `nomodeset` / `acpi=off`，会导致显卡无法启用硬件加速、分辨率/亮度失灵且睡眠唤醒彻底损坏。"
+                ),
+                suggestion_en=f"Remove `{flags}` from `GRUB_CMDLINE_LINUX_DEFAULT` in `/etc/default/grub` (after installing proper GPU drivers) and rebuild GRUB.",
+                suggestion_zh=f"确认显卡驱动已就绪后，从 `/etc/default/grub` 的 `GRUB_CMDLINE_LINUX_DEFAULT` 中移除 `{flags}` 并重新生成 GRUB 配置。",
+                category="boot",
+            )
+        )
+
+    # DB027: `/etc/systemd/sleep.conf` explicitly disables Suspend or Hibernation on a laptop
+    if snapshot.is_laptop and snapshot.sleep_conf_disabled_modes:
+        modes = ", ".join(snapshot.sleep_conf_disabled_modes)
+        findings.append(
+            Finding(
+                code="DB027",
+                severity="WARN",
+                title_en=f"`systemd/sleep.conf` explicitly disables laptop sleep/hibernate ({modes})",
+                title_zh=f"`/etc/systemd/sleep.conf` 显式禁用了笔记本睡眠/休眠（{modes}）",
+                detail_en=(
+                    f"Found `{modes}` in `/etc/systemd/sleep.conf` or `sleep.conf.d/*.conf`. "
+                    "Laptop lid close and `systemctl suspend` / `hibernate` will silently fail or stay awake."
+                ),
+                detail_zh=(
+                    f"在 `/etc/systemd/sleep.conf` 或 `sleep.conf.d/*.conf` 中检测到 `{modes}`，"
+                    "会导致笔记本合盖或执行睡眠/休眠命令时直接拒执行并持续耗电。"
+                ),
+                suggestion_en="Remove or set the disabled flags back to `yes` in `/etc/systemd/sleep.conf` (or drop-in under `sleep.conf.d/`).",
+                suggestion_zh="在 `/etc/systemd/sleep.conf`（或 `sleep.conf.d/`）中移除禁用项或改回 `yes`。",
+                category="sleep",
+            )
+        )
+
     if not findings:
         findings.append(
             Finding(

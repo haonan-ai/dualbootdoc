@@ -86,6 +86,8 @@ class DualBootSnapshot:
     fstab_missing_uuids: tuple[str, ...] = ()
     cmdline_mem_sleep_default: str = ""
     ntp_service_active: bool | None = None
+    cmdline_recovery_flags: tuple[str, ...] = ()
+    sleep_conf_disabled_modes: tuple[str, ...] = ()
     home_dir: Path = field(default_factory=Path.home)
 
     @property
