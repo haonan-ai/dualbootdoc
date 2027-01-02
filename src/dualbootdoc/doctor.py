@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import json
 
 from dualbootdoc import __version__
 from dualbootdoc.i18n import pick
@@ -806,6 +807,41 @@ def run_diagnostics(snapshot: DualBootSnapshot) -> list[Finding]:
         )
 
     return findings
+
+
+def render_doctor_sarif(snapshot: DualBootSnapshot, findings: list[Finding], *, lang: str = "en") -> str:
+    """Report system-wide findings without exporting the machine snapshot or inventing file locations."""
+    levels = {"ERROR": "error", "WARN": "warning", "INFO": "note", "OK": "none"}
+    home = snapshot.home_dir
+
+    def redact(text: str) -> str:
+        if not home.name:  # Do not replace every slash if the home directory is /.
+            return text
+        return text.replace(str(home), "~").replace(home.as_posix(), "~")
+
+    rules = {}
+    results = []
+    for finding in findings:
+        fields = finding.to_dict(lang=lang)
+        title = redact(fields["title"])
+        rules.setdefault(finding.code, {"id": finding.code, "shortDescription": {"text": title}})
+        parts = (title, redact(fields["detail"]), redact(fields["suggestion"]))
+        result = {
+            "ruleId": finding.code,
+            "level": levels[finding.severity],
+            "message": {"text": "\n".join(part for part in parts if part)},
+        }
+        if finding.severity == "OK":
+            result["kind"] = "pass"
+        results.append(result)
+
+    driver = {"name": "dualbootdoc", "version": __version__, "rules": list(rules.values())}
+    report = {
+        "$schema": "https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [{"tool": {"driver": driver}, "language": lang, "results": results}],
+    }
+    return json.dumps(report, indent=2, ensure_ascii=False)
 
 
 def render_doctor_report(snapshot: DualBootSnapshot, findings: list[Finding], *, lang: str = "en") -> str:

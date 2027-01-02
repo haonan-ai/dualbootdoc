@@ -40,6 +40,9 @@ uvx dualbootdoc doctor
 uvx dualbootdoc doctor --html ./dualboot-report.html
 uvx dualbootdoc doctor --markdown
 
+# Print SARIF 2.1.0 for editor and CI integrations. Home directory paths appear as ~.
+uvx dualbootdoc doctor --format sarif
+
 # 3. Generate safe Windows fix + undo .reg bundle + HTML/Markdown reports
 uvx dualbootdoc bundle --out-dir ./dualboot-fix
 

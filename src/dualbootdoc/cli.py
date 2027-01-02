@@ -11,6 +11,7 @@ from dualbootdoc.doctor import (
     render_doctor_html,
     render_doctor_markdown,
     render_doctor_report,
+    render_doctor_sarif,
     run_diagnostics,
 )
 from dualbootdoc.i18n import detect_default_lang, pick
@@ -36,6 +37,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_doc = sub.add_parser("doctor", help="Read-only 18-rule dual-boot & laptop sleep health check.")
     p_doc.add_argument("--lang", choices=("en", "zh"), default=None, help="Output language (en|zh)")
+    p_doc.add_argument("--format", choices=("sarif",), help="Print SARIF 2.1.0 JSON to stdout")
     p_doc.add_argument("--json", action="store_true", help="Output structured JSON")
     p_doc.add_argument("--markdown", "--md", action="store_true", help="Output GitHub-Flavored Markdown table")
     p_doc.add_argument("--html", default="", help="Write a self-contained offline HTML report to PATH")
@@ -76,6 +78,8 @@ def main(argv: list[str] | None = None) -> int:
     lang = detect_default_lang(args.lang)
 
     if args.cmd == "doctor":
+        if args.format and (args.html or args.json or args.markdown):
+            parser.error("--format cannot be combined with --html, --json or --markdown")
         snap = SystemProbe().collect()
         findings = run_diagnostics(snap)
         if args.html:
@@ -90,7 +94,9 @@ def main(argv: list[str] | None = None) -> int:
                 )
             )
             return 0
-        if args.json:
+        if args.format == "sarif":
+            print(render_doctor_sarif(snap, findings, lang=lang))
+        elif args.json:
             payload = {
                 "version": __version__,
                 "system": snap.to_dict(),

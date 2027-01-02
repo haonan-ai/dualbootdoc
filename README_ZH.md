@@ -21,6 +21,9 @@
 uvx dualbootdoc doctor --lang zh
 uvx dualbootdoc doctor --html ./dualboot-report.html --lang zh
 
+# 向标准输出写入 SARIF 2.1.0 报告，供编辑器和持续集成工具读取。用户主目录显示为 ~。
+uvx dualbootdoc doctor --format sarif --lang zh
+
 # 2. 一键生成 Windows 双击修复/还原注册表 + Markdown + 离线 HTML 体检包
 uvx dualbootdoc bundle --out-dir ./dualboot-fix --lang zh
 
