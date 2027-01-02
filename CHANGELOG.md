@@ -2,6 +2,11 @@
 
 All notable changes to `dualbootdoc` will be documented in this file.
 
+## [0.10.0] - 2027-01-02
+
+### Added
+- **Read-only SARIF 2.1.0 output (`dualbootdoc doctor --format sarif`)**: Emits OASIS SARIF 2.1.0 JSON for CI and editor integrations, with `~` home-directory redaction, clean rejection of conflicting output flags, and zero external dependencies (contributed by `@ggtom1` in PR #2, closing #1).
+
 ## [0.9.0] - 2026-12-31
 
 ### Added
